@@ -152,3 +152,9 @@ export async function removeExtra(id) {
 export function mondayOf(d = new Date()) {
   const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x;
 }
+
+// Move a night to another date; if that date is planned, the two swap (one database call, all or nothing).
+export async function moveNight(row, to) {
+  const { error } = await supabase.rpc('move_night', { p_id: row.id, p_to: to });
+  if (error) throw error;
+}

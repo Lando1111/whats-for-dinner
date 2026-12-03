@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { supabase, friendly } from '../lib/supabase.js';
 import { useRecipes, usePhotoUrls, isoDate, fromIso, EXTRAS_NAME } from '../lib/data.js';
-import { loadPlan, planRecipe, clearNight, updateNight, upsertNight, setLeftoverNights, pickRecipe, planFill, weekDatesFrom, loadExtras, addExtra, updateExtra, removeExtra } from '../lib/plan.js';
+import { loadPlan, planRecipe, clearNight, updateNight, upsertNight, setLeftoverNights, pickRecipe, planFill, weekDatesFrom, loadExtras, addExtra, updateExtra, removeExtra, moveNight } from '../lib/plan.js';
+import { checkMove, dayName } from '../lib/movenight.js';
 import { Recipes } from './Recipes.jsx';
 import { Icon } from '../icons.jsx';
 import { HouseholdSwitch, HouseholdChip } from './HouseholdSwitch.jsx';
@@ -73,6 +74,54 @@ export function Week({ household, member, say, memberships, userId }) {
   }, [household.id, load]);
 
   const byDate = useMemo(() => Object.fromEntries(plan.map((p) => [p.date, p])), [plan]);
+
+  // Move a meal to another night: press and hold its tile, then drag onto another night.
+  // Dropping on a planned night swaps the two. A tap still opens the night as usual.
+  const [moving, setMoving] = useState(null); // { from, over, x, y }
+  const press = useRef(null);
+  const skipClick = useRef(false);
+  async function moveTo(from, to) {
+    const check = checkMove(plan, from, to, todayIso);
+    if (!check.ok) { if (check.why) say(check.why, true); return false; }
+    try {
+      await moveNight(byDate[from], to);
+      await load();
+      buzz(12);
+      say(check.swap ? `Swapped ${dayName(from)} and ${dayName(to)}` : `Moved to ${dayName(to)}`);
+      return true;
+    } catch (e) { say(friendly(e), true); return false; }
+  }
+  function pressStart(e, iso) {
+    if (!canEdit || !byDate[iso] || iso < todayIso || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const p = { from: iso, x: e.clientX, y: e.clientY, active: false };
+    const noScroll = (ev) => { if (p.active) ev.preventDefault(); };
+    const onMove = (ev) => {
+      if (!p.active) { if (Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > 10) finish(false); return; }
+      if (ev.clientY > innerHeight - 150) scrollBy(0, 12); else if (ev.clientY < 80) scrollBy(0, -12);
+      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-night]')?.dataset.night || null;
+      p.over = over;
+      setMoving({ from: iso, over, x: ev.clientX, y: ev.clientY });
+    };
+    const onUp = (ev) => finish(ev.type === 'pointerup');
+    function finish(drop) {
+      clearTimeout(p.timer);
+      removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp);
+      removeEventListener('touchmove', noScroll);
+      press.current = null;
+      if (!p.active) return;
+      setMoving(null);
+      if (drop && p.over && p.over !== p.from) moveTo(p.from, p.over);
+      skipClick.current = true; setTimeout(() => { skipClick.current = false; }, 400);
+    }
+    p.timer = setTimeout(() => { p.active = true; setMoving({ from: iso, over: iso, x: p.x, y: p.y }); buzz(15); }, 380);
+    addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
+    addEventListener('touchmove', noScroll, { passive: false });
+    press.current = p;
+  }
+  const dropState = (iso) => {
+    if (!moving || moving.over !== iso || iso === moving.from) return '';
+    return checkMove(plan, moving.from, iso, todayIso).ok ? ' drop-ok' : ' drop-no';
+  };
   const rById = useMemo(() => Object.fromEntries((recipes || []).map((r) => [r.id, r])), [recipes]);
   const urls = usePhotoUrls([...plan, ...extras].map((p) => rById[p.recipe_id]?.photo_path));
   // Trophies: worked out from the plan when the Week screen opens and after Fill the week.
@@ -189,11 +238,13 @@ export function Week({ household, member, say, memberships, userId }) {
           const photo = r?.photo_path && urls[r.photo_path];
           const egg = hunt.includes(iso) && !eggsFound.includes(iso);
           return (
-            <div class="tile-wrap">
+            <div class={`tile-wrap${moving?.from === iso ? ' lifted' : ''}${dropState(iso)}`} data-night={iso}>
             <button class={`tile ${kind === 'empty' ? '' : kind}${isToday ? ' today' : ''}${past ? ' past' : ''}${fresh[iso] != null ? ' pop' : ''}`}
               style={fresh[iso] != null ? `animation-delay:${fresh[iso] * 70}ms` : ''}
               aria-label={`${LONG[fromIso(iso).getDay()]} ${fromIso(iso).getDate()}: ${title}`}
-              onClick={() => (canEdit ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`))}>
+              onPointerDown={(e) => pressStart(e, iso)}
+              onContextMenu={(e) => p && canEdit && e.preventDefault()}
+              onClick={() => { if (skipClick.current) return; canEdit ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`); }}>
               <div class="pic">
                 {kind === 'out' ? <Icon name="out" size={32} stroke={1.8} /> : photo ? <img src={photo} alt="" /> : kind === 'empty' ? <Icon name="plus" size={28} /> : <Icon name="bowl" size={30} stroke={1.8} />}
                 <span class="day">{isToday ? `Tonight · ${dayLabel(iso)}` : dayLabel(iso)}{p?.locked && <Icon name="lock" size={13} stroke={2.6} />}</span>
@@ -252,16 +303,23 @@ export function Week({ household, member, say, memberships, userId }) {
         </div>
       )}
 
+      {moving && moving.from && (() => {
+        const p = byDate[moving.from];
+        const t = p?.kind === 'out' ? 'Out for dinner' : rById[p?.recipe_id]?.title || 'Dinner';
+        return <div class="night-ghost" aria-hidden="true" style={`left:${moving.x - 80}px;top:${moving.y - 84}px`}>{p?.kind === 'leftovers' ? `Leftovers: ${t}` : t}</div>;
+      })()}
+
       {open && (
         <NightSheet
           date={open} plan={plan} recipes={recipes || []} household={household} say={say} recent={recent}
+          dates={dates} today={todayIso} onMove={async (to) => { if (await moveTo(open, to)) setOpen(null); }}
           onChange={load} onClose={() => setOpen(null)} />
       )}
     </main>
   );
 }
 
-function NightSheet({ date, plan, recipes, household, say, recent, onChange, onClose }) {
+function NightSheet({ date, plan, recipes, household, say, recent, dates, today, onMove, onChange, onClose }) {
   const row = plan.find((p) => p.date === date);
   const rById = Object.fromEntries(recipes.map((r) => [r.id, r]));
   const recipe = row && rById[row.recipe_id];
@@ -395,6 +453,18 @@ function NightSheet({ date, plan, recipes, household, say, recent, onChange, onC
               <div class="srow" style="padding:8px 0 8px 34px">
                 <label class="sr" for="note">Note</label>
                 <input id="note" class="field" maxLength={80} placeholder="e.g. Dinner at Nan's" value={note} onInput={(e) => setNote(e.currentTarget.value)} onBlur={() => note !== (row.note || '') && run(() => updateNight(row, { note: note || null }))} />
+              </div>
+            )}
+            {row && date >= today && (
+              <div class="srow" style="flex-wrap:wrap;gap:8px 12px">
+                <Icon name="move" /><span style="display:flex;flex-direction:column;flex:1"><span>Move to</span><span class="cap">Or press and hold the meal on the week and drag it</span></span>
+                <div class="move-days" role="group" aria-label="Move to another night">
+                  {dates.filter((d) => d !== date && d >= today).map((d) => (
+                    <button class="chipbtn" onClick={() => onMove(d)} aria-label={`Move to ${dayName(d)}${plan.some((p) => p.date === d) ? ' (swap)' : ''}`}>
+                      {dayName(d).slice(0, 3)}{plan.some((p) => p.date === d) ? <Icon name="swap" size={14} stroke={2.4} /> : null}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
             {row && (

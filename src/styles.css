@@ -273,3 +273,12 @@ h1.title { margin: 0; font: 600 24px/30px var(--display); }
 .shop li.drop-mark { min-height: 0; height: 4px; margin: -2px 0; border: 0; border-radius: 2px; background: var(--apricot); }
 .drag-ghost { position: fixed; left: 16px; right: 16px; max-width: 528px; margin: 0 auto; height: 60px; z-index: 30; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-radius: 16px; background: var(--raised); box-shadow: var(--sh), 0 12px 28px rgba(58, 46, 38, .25); pointer-events: none; transform: rotate(-1deg); }
 .drag-ghost .nm { flex: 1; font-weight: 700; }
+
+/* Moving a meal to another night */
+.tile, .tile img { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.tile-wrap.lifted { opacity: .4; transform: scale(.97); transition: transform .15s, opacity .15s; }
+.tile-wrap.drop-ok > .tile { outline: 3px dashed var(--apricot); outline-offset: 2px; }
+.tile-wrap.drop-no > .tile { outline: 3px dashed var(--beet); outline-offset: 2px; opacity: .7; }
+.night-ghost { position: fixed; z-index: 30; width: 160px; padding: 12px 14px; border-radius: 16px; background: var(--raised); box-shadow: var(--sh), 0 12px 28px rgba(58, 46, 38, .25); font-weight: 700; line-height: 20px; pointer-events: none; transform: rotate(-2deg); }
+.move-days { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; padding-left: 36px; }
+.move-days .chipbtn { height: 44px; min-width: 56px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }

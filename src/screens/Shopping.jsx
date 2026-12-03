@@ -31,6 +31,7 @@ export function Shopping({ household, say, userId, memberships }) {
   const [text, setText] = useState('');
   const [pending, setPending] = useState({}); // id → true while the undo timer runs
   const [leaving, setLeaving] = useState({}); // id → true while the row slides away
+  const [removing, setRemoving] = useState({}); // id → true while 'Remove from list' can still be undone
   const [cheer, setCheer] = useState(false); // this person just ticked off the last item
   const [snack, setSnack] = useState(null);
   const [edit, setEdit] = useState(null);
@@ -96,8 +97,24 @@ export function Shopping({ household, say, userId, memberships }) {
     }, UNDO_MS);
   }
 
+  // 'Remove from list': hide it straight away, delete only once the 5 s Undo runs out.
+  function remove(item) {
+    if (pending[item.id]) undo(item);
+    setEdit(null);
+    setRemoving((p) => ({ ...p, [item.id]: true }));
+    setSnack({ item, at: Date.now(), removed: true });
+    buzz(10);
+    timers.current[item.id] = setTimeout(() => {
+      delete timers.current[item.id];
+      setRemoving((p) => { const n = { ...p }; delete n[item.id]; return n; });
+      setSnack((s) => (s?.item.id === item.id ? null : s));
+      act({ type: 'delete', id: item.id }, (cur) => cur.filter((x) => x.id !== item.id));
+    }, UNDO_MS);
+  }
+
   function undo(item) {
     clearTimeout(timers.current[item.id]);
+    setRemoving((p) => { const n = { ...p }; delete n[item.id]; return n; });
     delete timers.current[item.id];
     setPending((p) => { const n = { ...p }; delete n[item.id]; return n; });
     setLeaving((p) => { const n = { ...p }; delete n[item.id]; return n; });
@@ -168,7 +185,7 @@ export function Shopping({ household, say, userId, memberships }) {
     setEdit((e) => (e && e.id === item.id ? { ...e, ...fields } : e));
   }
 
-  const toBuy = items.filter((i) => !i.archived_at);
+  const toBuy = items.filter((i) => !i.archived_at && !removing[i.id]);
   const bought = items.filter((i) => i.archived_at).sort((a, b) => b.archived_at.localeCompare(a.archived_at));
   // Where each item goes: the household's saved choice, then the built-in guess. The section stored on
   // the item is only used offline before saved choices have loaded.
@@ -323,7 +340,7 @@ export function Shopping({ household, say, userId, memberships }) {
       {snack && (
         <div class="toast" role="status" style="display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10" fill="none" stroke="var(--line)" stroke-width="3" /><circle class="ring" key={snack.at} cx="13" cy="13" r="10" fill="none" stroke="var(--beet)" stroke-width="3" stroke-dasharray="62.8" transform="rotate(-90 13 13)" stroke-linecap="round" /></svg>
-          <span style="flex:1">{cheer ? <strong>{toBuy.some((i) => !pending[i.id]) ? 'All done at Coles! ' : 'All done! '}</strong> : null}{snack.item.name} bought</span>
+          <span style="flex:1">{snack.removed ? <>{snack.item.name} removed</> : <>{cheer ? <strong>{toBuy.some((i) => !pending[i.id]) ? 'All done at Coles! ' : 'All done! '}</strong> : null}{snack.item.name} bought</>}</span>
           <button class="link" onClick={() => undo(snack.item)}>Undo</button>
         </div>
       )}
@@ -357,7 +374,7 @@ export function Shopping({ household, say, userId, memberships }) {
               <input id="bn" class="field" maxLength={60} placeholder="e.g. free-range, or a brand" value={note} onInput={(e) => setNote(e.currentTarget.value)}
                 onBlur={() => (note.trim() || null) !== (edit.buy_note || null) && setPref(edit, { buy_note: note.trim() || null })} />
             </div>
-            <button class="link" style="align-self:flex-start;padding:0" onClick={() => { act({ type: 'delete', id: edit.id }, (cur) => cur.filter((x) => x.id !== edit.id)); setEdit(null); }}>Remove from list</button>
+            <button class="link" style="align-self:flex-start;padding:0" onClick={() => remove(edit)}>Remove from list</button>
           </section>
         </div>
       )}

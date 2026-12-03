@@ -1,6 +1,6 @@
 # Notes for Claude
 
-- Full spec, decisions and build plan: claude.ai Project "App creation" → `claude/meal-planner-spec.md`. Read it before starting a slice; log decisions there.
+- Full spec, decisions and build plan: `docs/spec.md`. Read it before starting a slice; log every change there as a dated line with the commit ID. How we build: `docs/playbook.md`.
 - Spelling and copy: Australian English, sentence case, short friendly labels.
 - Look: Hearth tokens in `src/styles.css` (light, dark, follow-phone). Minimum 16px body text, 44px tap targets, one apricot primary action per screen, Undo instead of confirm where possible.
 - No AI services in the app.

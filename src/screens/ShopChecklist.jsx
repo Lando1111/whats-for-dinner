@@ -4,8 +4,9 @@ import { friendly } from '../lib/supabase.js';
 import { useRecipes } from '../lib/data.js';
 import { convertLine, formatAmount, mergeKey } from '../lib/units.js';
 import { fetchItems, fetchSections, run } from '../lib/shopping.js';
-import { SECTIONS, sectionFor, memoryFor } from '../lib/sections.js';
-import { useSectionOrder, orderedSections } from '../lib/prefs.js';
+import { memoryFor } from '../lib/sections.js';
+import { useSectionOrder } from '../lib/prefs.js';
+import { placeFor, orderGroups, groupLabel } from '../lib/aisles.js';
 import { Icon } from '../icons.jsx';
 
 // Same unit family can be added up: g with kg, ml with L.
@@ -32,6 +33,7 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
   const [organicPick, setOrganicPick] = useState({});
   const [moving, setMoving] = useState(null);
   const aisleOrder = useSectionOrder();
+  const guide = household.settings?.aisle_guide || null;
 
   useEffect(() => {
     fetchItems().then((it) => setOnList(it.filter((i) => !i.archived_at))).catch(() => {});
@@ -54,8 +56,8 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
         else merged.set(prev ? `${key}|${merged.size}` : key, { key, name: ing.name, amt, recipes: new Set([r.id]) });
       }
     }
-    return [...merged.values()].map((l) => ({ ...l, id: l.key + l.name, section: sectionFor(l.name, sections) }));
-  }, [sources, recipes, sections]);
+    return [...merged.values()].map((l) => ({ ...l, id: l.key + l.name, section: placeFor(l.name, sections, guide) }));
+  }, [sources, recipes, sections, guide]);
 
   const lineOrganic = (l) => organicPick[l.id] ?? !!memoryFor(l.name, sections)?.organic;
   const onListKey = new Set(onList.map((i) => mergeKey(i.name, family(i.unit))));
@@ -98,13 +100,14 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
     setSections((s) => ({ ...s, [name]: { section, organic: !!mem?.organic, buy_note: mem?.buy_note ?? null } }));
     try {
       await run({ type: 'memory', household_id: household.id, name, section, organic: !!mem?.organic, buy_note: mem?.buy_note ?? null });
-      say(`${l.name} moved to ${SECTIONS.find((s) => s.id === section).label}. Remembered for next time.`);
+      say(`${l.name} moved to ${groupLabel(section, guide)}. Remembered for next time.`);
     } catch (err) { say(friendly(err), true); }
   }
 
   if (!recipes) return <p class="cap">Loading…</p>;
   if (!lines.length) return null;
-  const groups = orderedSections(aisleOrder).map((s) => ({ ...s, lines: lines.filter((l) => l.section === s.id) })).filter((g) => g.lines.length);
+  const shopGroups = orderGroups(aisleOrder, guide);
+  const groups = shopGroups.map((s) => ({ ...s, lines: lines.filter((l) => l.section === s.id) })).filter((g) => g.lines.length);
 
   return (
     <>
@@ -146,7 +149,7 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
             <h2 style="margin:0;font:600 22px/28px var(--display)">{moving.name}</h2>
             <span class="lbl" style="margin:0">Which part of the shop?</span>
             <div class="chips">
-              {SECTIONS.map((s) => <button class="chipbtn" aria-pressed={moving.section === s.id ? 'true' : 'false'} onClick={() => moveTo(moving, s.id)}>{s.label}</button>)}
+              {shopGroups.map((s) => <button class="chipbtn" aria-pressed={moving.section === s.id ? 'true' : 'false'} onClick={() => moveTo(moving, s.id)}>{s.label}</button>)}
             </div>
             <span class="cap">Remembered for next time, on both phones.</span>
           </section>

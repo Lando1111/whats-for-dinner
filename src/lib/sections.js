@@ -41,7 +41,8 @@ const PHRASES = {
     'stock cube', 'rice noodles', 'egg noodles', 'sesame seeds', 'chia seeds', 'pine nuts',
     'black pepper', 'white pepper', 'peppercorns', 'bay leaves', 'bay leaf', 'evaporated milk', 'condensed milk', 'powdered milk', 'milk powder',
     'brown sugar', 'icing sugar', 'caster sugar', 'maple syrup', 'golden syrup', 'cornflour', 'cornstarch', 'self-raising flour',
-    'plain flour', 'rolled oats', 'cooking spray', 'pizza sauce', 'pasta sauce', 'salsa', 'pesto', 'cake mix', 'pancake mix', 'wine vinegar', 'cooking wine'],
+    'plain flour', 'rolled oats', 'cooking spray', 'pizza sauce', 'pasta sauce', 'salsa', 'pesto', 'cake mix', 'pancake mix', 'wine vinegar', 'cooking wine',
+    'salad dressing', 'caesar dressing'],
   world: ['coconut aminos', 'rice paper', 'rice wine', 'shaoxing', 'mirin', 'gochujang', 'nori', 'miso', 'tamari', 'harissa', 'sambal',
     'kecap manis', 'curry paste', 'laksa paste', 'taco kit', 'burrito kit', 'gluten free', 'gluten-free', 'dairy free', 'dairy-free',
     'lactose free', 'plant based', 'plant-based', 'vegan', 'protein powder'],
@@ -93,7 +94,7 @@ const SECTION_WORDS = [
 ];
 
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const pattern = (w) => (w.endsWith('*')
+export const pattern = (w) => (w.endsWith('*')
   ? new RegExp(`(^|[^a-z])${esc(w.slice(0, -1))}`)
   : new RegExp(`(^|[^a-z])${esc(w)}(s|es)?($|[^a-z])`));
 const compile = (words) => words.map(pattern);

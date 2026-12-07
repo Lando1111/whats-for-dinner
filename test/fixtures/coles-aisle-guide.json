@@ -1,0 +1,41 @@
+{
+  "names": {
+    "front": "Magazines",
+    "0": "Eggs",
+    "1": "Bread",
+    "2": "Cereal, spreads & health foods",
+    "3": "Biscuits, tea & coffee",
+    "4": "Chips, chocolate & snacks",
+    "5": "Drinks, juice & syrups",
+    "6": "Pasta, rice, Asian & Mexican",
+    "7": "Baking, sauces, oils & spices",
+    "8": "Baby, homewares & party",
+    "9": "Health & beauty",
+    "10": "Cleaning & laundry",
+    "11": "Pet food & toilet paper",
+    "12": "Paper towels, foil & electrical"
+  },
+  "items": {
+    "Air freshener": "10", "Asian": "6", "Baby": "8", "Baby food": "8", "Baked beans": "6", "Baking": "7", "Band aids": "9",
+    "Batteries": "12", "BBQ & Picnic": "10", "Bird seed": "11", "Biscuits - Savoury": "3", "Biscuits - Sweet": "3", "Bodywash": "9",
+    "Bread": "1", "Breadcrumbs": "7", "Cake mix": "7", "Canned fish": "7", "Canned fruit": "5", "Canned veg": "7", "Cat food": "11",
+    "Cereal": "2", "Chewing gum & Mints": "4", "Chips": "4", "Chocolate": "4", "Cleaning": "10", "Cocoa powder": "7", "Coffee": "3",
+    "Cookware": "8", "Cordial": "5", "Corn starch": "7", "Cosmetics": "9", "Crackers": "3",
+    "Deodorant": "9", "Dishwashing": "10", "Dog food": "11", "Dried fruit & Nuts": "7", "Drinks": "5", "Eggs": "0", "Electrical": "12",
+    "Energy drinks": "5", "Flour": "7", "Fly spray": "10", "Foil & Wrap": "12", "Fruit juice": "5", "Garbage bags": "11",
+    "Gardening": "10", "Gloves": "10", "Golden syrup": "5", "Gravy & Stock": "7", "Hair care": "9", "Handwash": "9",
+    "Health & Beauty": "9", "Health foods": "2", "Herbs & Spices": "7", "Homewares": "8", "Honey": "2",
+    "Hosiery, Underwear & Socks": "8", "Ice cream cones": "5", "Imported international": "6", "Indian": "6", "Jam": "2", "Jelly": "5",
+    "Juice": "5",
+    "Laundry": "10", "Lemon juice": "7", "Light bulbs": "12", "Longlife milk": "3", "Magazines": "front", "Make up": "9",
+    "Maple syrup": "5", "Mayonnaise": "7", "Medicinal & Health": "9", "Mexican": "6", "Mineral water": "5", "Mouth wash": "9",
+    "Muesli bars": "3", "Napkins": "8", "Nappies": "8", "Noodles": "6", "Noodles - Instant": "6", "Nuts": "4", "Oats": "2", "Oils": "7",
+    "Pancake mix": "7", "Paper plates": "8", "Paper towels": "12", "Party": "4", "Pasta": "6", "Pasta sauces": "6", "Peanut butter": "2",
+    "Pest control": "10", "Pesto": "6", "Pet needs": "11", "Pickled veg": "7", "Polenta": "7", "Popcorn": "4",
+    "Razor blades": "9", "Rice": "6", "Rice crackers": "3", "Salad dressing": "7", "Salt & Pepper": "7", "Sauces & Condiments": "7",
+    "Sewing aids": "10", "Shampoo & Conditioner": "9", "Shaving": "9", "Skincare": "9", "Snacks": "4", "Soap & Body wash": "9",
+    "Soft drinks": "5", "Soup": "6", "Soy Milk": "3", "Spices & Herbs": "7", "Sports drinks": "5", "Spreads": "2", "Stationery": "12",
+    "Sugar": "7", "Tea": "3", "Tissues": "12", "Toilet cleaning": "10", "Toilet paper": "11", "Toothpaste": "9", "Toothpicks": "4",
+    "Toppings": "5", "Vinegar": "7", "Vitamins": "2", "Water": "5", "Yeast": "7"
+  }
+}

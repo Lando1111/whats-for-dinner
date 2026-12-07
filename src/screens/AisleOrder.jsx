@@ -1,16 +1,15 @@
 // Put the shopping list's sections in the order you walk your shop. Drag the handle, or use the arrows.
 // Saved to your account, so it's the same on all your devices (and separate from other people's).
 import { useRef, useState } from 'preact/hooks';
-import { SECTIONS } from '../lib/sections.js';
-import { useSectionOrder, orderedSections, saveSectionOrder } from '../lib/prefs.js';
+import { useSectionOrder, saveSectionOrder } from '../lib/prefs.js';
+import { orderGroups, groupLabel } from '../lib/aisles.js';
 import { friendly } from '../lib/supabase.js';
 import { Icon } from '../icons.jsx';
 
-const LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]));
-
-export function AisleOrder({ onClose, say }) {
+export function AisleOrder({ onClose, say, guide = null }) {
   const saved = useSectionOrder();
-  const [list, setList] = useState(() => orderedSections(saved).map((s) => s.id));
+  const [list, setList] = useState(() => orderGroups(saved, guide).map((s) => s.id));
+  const LABEL = Object.fromEntries(list.map((id) => [id, groupLabel(id, guide)]));
   const [dragging, setDragging] = useState(null);
   const [saving, setSaving] = useState(false);
   const listRef = useRef();
@@ -71,7 +70,7 @@ export function AisleOrder({ onClose, say }) {
       <section class="sheet aisle-sheet" role="dialog" aria-label="Aisle order">
         <div class="handle" />
         <h2 style="margin:0;font:600 22px/28px var(--display)">Aisle order</h2>
-        <p class="cap" style="margin:0">Drag the sections into the order you walk your shop. Saved for you on all your devices.</p>
+        <p class="cap" style="margin:0">{guide ? 'Aisles come from your household\'s aisle guide. Drag them and the fresh sections into the order you walk your shop.' : 'Drag the sections into the order you walk your shop.'} Saved for you on all your devices.</p>
         <ol class="aisles" ref={listRef} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
           {list.map((id, i) => (
             <li key={id} class={dragging === id ? 'aisle dragging' : 'aisle'}>
@@ -82,7 +81,7 @@ export function AisleOrder({ onClose, say }) {
             </li>
           ))}
         </ol>
-        <button class="link" style="align-self:flex-start;min-height:44px" onClick={() => setList(SECTIONS.map((s) => s.id))}>Reset to Coles' order</button>
+        <button class="link" style="align-self:flex-start;min-height:44px" onClick={() => setList(orderGroups([], guide).map((s) => s.id))}>{guide ? 'Reset to aisle order' : "Reset to Coles' order"}</button>
         <div class="footer-bar" style="display:flex;gap:8px">
           <button class="btn outline" onClick={onClose}>Cancel</button>
           <button class="btn" style="flex:1" disabled={saving} onClick={done}>{saving ? 'Saving…' : 'Done'}</button>

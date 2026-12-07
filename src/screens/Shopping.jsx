@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { supabase, friendly } from '../lib/supabase.js';
 import { useRecipes } from '../lib/data.js';
 import { fetchItems, fetchSections, cachedItems, run, flush, pendingCount, updateCache } from '../lib/shopping.js';
-import { SECTIONS, SECTION_LABEL, sectionFor, memoryFor, guessSection } from '../lib/sections.js';
-import { useSectionOrder, orderedSections } from '../lib/prefs.js';
+import { SECTION_LABEL, memoryFor } from '../lib/sections.js';
+import { useSectionOrder } from '../lib/prefs.js';
+import { placeFor, orderGroups, groupLabel } from '../lib/aisles.js';
 import { AisleOrder } from './AisleOrder.jsx';
 import { HouseholdSwitch, HouseholdChip } from './HouseholdSwitch.jsx';
 import { parseIngredient } from '../lib/parse.js';
@@ -26,6 +27,7 @@ export function Shopping({ household, say, userId, memberships }) {
   const [sectionsLoaded, setSectionsLoaded] = useState(false);
   const [aisles, setAisles] = useState(false);
   const aisleOrder = useSectionOrder();
+  const guide = household.settings?.aisle_guide || null;
   const [tab, setTab] = useState('buy');
   const [offline, setOffline] = useState(!navigator.onLine);
   const [text, setText] = useState('');
@@ -141,7 +143,7 @@ export function Shopping({ household, say, userId, memberships }) {
     if (!p) return;
     const name = nameOf(p);
     const mem = memoryFor(name, sections);
-    const row = { id: crypto.randomUUID(), household_id: household.id, name, quantity: p.quantity, unit: p.unit, category: sectionFor(name, sections), organic: !!mem?.organic, buy_note: mem?.buy_note || null, recipe_ids: [], created_by: userId, created_at: new Date().toISOString(), archived_at: null };
+    const row = { id: crypto.randomUUID(), household_id: household.id, name, quantity: p.quantity, unit: p.unit, category: placeFor(name, sections, guide), organic: !!mem?.organic, buy_note: mem?.buy_note || null, recipe_ids: [], created_by: userId, created_at: new Date().toISOString(), archived_at: null };
     setText('');
     setCheer(false);
     act({ type: 'add', row }, (cur) => [...cur, row]);
@@ -158,7 +160,7 @@ export function Shopping({ household, say, userId, memberships }) {
     if (!p || !p.name) { say("Couldn't read that. Try something like 2 L milk.", true); setItemText(asText(item)); return; }
     const name = nameOf(p);
     const fields = { name, quantity: p.quantity ?? null, unit: p.unit || null };
-    if (name.toLowerCase() !== item.name.toLowerCase()) fields.category = sectionFor(name, sections);
+    if (name.toLowerCase() !== item.name.toLowerCase()) fields.category = placeFor(name, sections, guide);
     act({ type: 'update', id: item.id, fields }, (cur) => cur.map((x) => (x.id === item.id ? { ...x, ...fields } : x)));
     setEdit((e) => (e && e.id === item.id ? { ...e, ...fields } : e));
     setItemText(asText({ ...item, ...fields }));
@@ -189,8 +191,10 @@ export function Shopping({ household, say, userId, memberships }) {
   const bought = items.filter((i) => i.archived_at).sort((a, b) => b.archived_at.localeCompare(a.archived_at));
   // Where each item goes: the household's saved choice, then the built-in guess. The section stored on
   // the item is only used offline before saved choices have loaded.
-  const sectionOf = (i) => memoryFor(i.name, sections)?.section || (sectionsLoaded ? guessSection(i.name) : i.category || guessSection(i.name));
-  const groups = orderedSections(aisleOrder).map((s) => ({ ...s, items: toBuy.filter((i) => sectionOf(i) === s.id).sort(byPlace) })).filter((g) => g.items.length);
+  // With an aisle guide, items on the sign go under their aisle number instead.
+  const sectionOf = (i) => placeFor(i.name, sections, guide, sectionsLoaded || memoryFor(i.name, sections) ? null : i.category);
+  const shopGroups = orderGroups(aisleOrder, guide);
+  const groups = shopGroups.map((s) => ({ ...s, items: toBuy.filter((i) => sectionOf(i) === s.id).sort(byPlace) })).filter((g) => g.items.length);
 
   // Drag an item by its grip: up or down to reorder, or into another section to move it there.
   // A copy follows the finger and a line shows where it will go; the list only changes on release.
@@ -242,7 +246,7 @@ export function Shopping({ household, say, userId, memberships }) {
     }
     for (const { id, ...fields } of changes) act({ type: 'update', id, fields }, (cur) => cur.map((x) => (x.id === id ? { ...x, ...fields } : x)));
     buzz(12);
-    if (from !== to.section) say(`Moved to ${SECTION_LABEL[to.section]}`);
+    if (from !== to.section) say(`Moved to ${groupLabel(to.section, guide)}`);
   }
   const amount = (i) => formatAmount({ q: i.quantity == null ? null : Number(i.quantity), unit: i.unit });
   // While dragging: a line in the target section showing where the item will land.
@@ -360,7 +364,7 @@ export function Shopping({ household, say, userId, memberships }) {
             {edit.recipe_ids?.length ? <span class="cap" style="margin-top:-8px">For {from(edit)}</span> : null}
             <span class="lbl" style="margin:0">Which part of the shop?</span>
             <div class="chips">
-              {SECTIONS.map((s) => (
+              {shopGroups.map((s) => (
                 <button class="chipbtn" aria-pressed={sectionOf(edit) === s.id ? 'true' : 'false'} onClick={() => move(edit, s.id)}>{s.label}</button>
               ))}
             </div>
@@ -378,7 +382,7 @@ export function Shopping({ household, say, userId, memberships }) {
           </section>
         </div>
       )}
-      {aisles && <AisleOrder onClose={() => setAisles(false)} say={say} />}
+      {aisles && <AisleOrder onClose={() => setAisles(false)} say={say} guide={guide} />}
     </main>
   );
 }

@@ -89,7 +89,7 @@ export function Settings({ member, household, reload, say, memberships, userId }
             <span style="display:flex;flex-direction:column"><span>{household.name}</span><span class="cap">People, invites and access</span></span>
             <span style="margin-left:auto;display:flex;align-items:center;gap:4px;color:var(--beet);font-weight:700;font-size:15px">Manage<Icon name="next" size={18} stroke={2.4} /></span>
           </a>
-          <button class="row" style="width:100%;background:none;border:0;border-top:1px solid var(--line);text-align:left;color:var(--ink);min-height:56px" onClick={() => setSwitching(true)}>
+          <button class="row" style="width:100%;padding:0;background:none;border:0;text-align:left;color:var(--ink)" onClick={() => setSwitching(true)}>
             <span style="display:flex;flex-direction:column"><span>Your households</span><span class="cap">{memberships.length > 1 ? `Switch between your ${memberships.length} households` : 'Start your own, or join another as a shopper'}</span></span>
             <span style="margin-left:auto;display:flex;align-items:center;gap:4px;color:var(--beet);font-weight:700;font-size:15px">{memberships.length > 1 ? 'Switch' : 'Open'}<Icon name="next" size={18} stroke={2.4} /></span>
           </button>

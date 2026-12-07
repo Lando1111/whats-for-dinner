@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { supabase, friendly } from '../lib/supabase.js';
-import { useRecipes } from '../lib/data.js';
-import { fetchItems, fetchSections, cachedItems, run, flush, pendingCount, updateCache } from '../lib/shopping.js';
+import { useRecipes, isoDate } from '../lib/data.js';
+import { fetchItems, fetchSections, cachedItems, run, flush, pendingCount, updateCache, fetchNights, cachedNights } from '../lib/shopping.js';
+import { forNight } from '../lib/fresh.js';
 import { SECTION_LABEL, memoryFor } from '../lib/sections.js';
 import { useSectionOrder } from '../lib/prefs.js';
 import { placeFor, orderGroups, groupLabel } from '../lib/aisles.js';
@@ -23,6 +24,7 @@ export function Shopping({ household, say, userId, memberships }) {
   const recipes = useRecipes() || [];
   const titleOf = useMemo(() => Object.fromEntries(recipes.map((r) => [r.id, r.title])), [recipes]);
   const [items, setItems] = useState(cachedItems);
+  const [nights, setNights] = useState(() => cachedNights(household.id)); // cooked nights, for fresh items' 'For Thu 10 Dec'
   const [sections, setSections] = useState({});
   const [sectionsLoaded, setSectionsLoaded] = useState(false);
   const [aisles, setAisles] = useState(false);
@@ -50,8 +52,10 @@ export function Shopping({ household, say, userId, memberships }) {
       await flush();
       const [it, sec] = await Promise.all([fetchItems(), fetchSections()]);
       setItems(it); setSections(sec); setSectionsLoaded(true); setOffline(false);
+      const now = new Date();
+      fetchNights(household.id, isoDate(now), isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 13))).then(setNights).catch(() => {});
     } catch { setOffline(true); }
-  }, []);
+  }, [household.id]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -263,6 +267,8 @@ export function Shopping({ household, say, userId, memberships }) {
   };
   const asText = (i) => `${amount(i)} ${i.name}`.trim();
   const from = (i) => (i.recipe_ids?.length ? i.recipe_ids.map((id) => titleOf[id]).filter(Boolean).join(', ') : 'Added by hand');
+  const today = isoDate(new Date());
+  const night = (i) => forNight(i, nights, today);
 
   return (
     <main class="main">
@@ -311,7 +317,7 @@ export function Shopping({ household, say, userId, memberships }) {
                     <button class="tickbox" role="checkbox" aria-checked={pending[i.id] ? 'true' : 'false'} aria-label={i.name} onClick={() => tick(i)}>{pending[i.id] && <Icon name="check" size={18} stroke={3} />}</button>
                     <button class="shop-text" onClick={() => { setEdit(i); setNote(i.buy_note || ''); setItemText(asText(i)); }} aria-label={`${i.name}${i.organic ? ', organic' : ''}. Edit`}>
                       <span class="nm">{i.name}{i.organic && <span class="chip organic"><Icon name="leaf" size={12} stroke={2.4} />Organic</span>}</span>
-                      <span class="cap">{i.buy_note ? <strong style="color:var(--ink)">{i.buy_note} · </strong> : null}{from(i)}</span>
+                      <span class="cap">{night(i) ? <strong class="for-night">{night(i)} · </strong> : null}{i.buy_note ? <strong style="color:var(--ink)">{i.buy_note} · </strong> : null}{from(i)}</span>
                     </button>
                     <span class="qty">{amount(i)}</span>
                     {!pending[i.id] && <span class="grip" aria-hidden="true" onPointerDown={(e) => startDrag(e, i)}><Icon name="grip" size={20} /></span>}
@@ -361,7 +367,7 @@ export function Shopping({ household, say, userId, memberships }) {
               </div>
               {itemText.trim() !== asText(edit) && <button class="btn sm" style="height:48px" onPointerDown={(e) => e.preventDefault()}>Save</button>}
             </form>
-            {edit.recipe_ids?.length ? <span class="cap" style="margin-top:-8px">For {from(edit)}</span> : null}
+            {edit.recipe_ids?.length ? <span class="cap" style="margin-top:-8px">For {from(edit)}{night(edit) ? ` (${night(edit).replace(/^For /, '')})` : ''}</span> : null}
             <span class="lbl" style="margin:0">Which part of the shop?</span>
             <div class="chips">
               {shopGroups.map((s) => (

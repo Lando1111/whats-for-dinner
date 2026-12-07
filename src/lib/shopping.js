@@ -65,3 +65,14 @@ export async function flush() {
 export function updateCache(fn) { write(CACHE, fn(cachedItems())); }
 // Forget the cached list (when another household is opened).
 export function clearCache() { try { localStorage.removeItem(CACHE); } catch { /* ignore */ } }
+
+// Cooked nights for the next fortnight, so fresh items can show which night they're for. Cached per household for offline use.
+const NIGHTS = 'wfd-shopping-nights';
+export const cachedNights = (householdId) => { const c = read(NIGHTS, null); return c?.household_id === householdId ? c.rows : []; };
+export async function fetchNights(householdId, fromIso, toIso) {
+  const { data, error } = await supabase.from('meal_plan').select('date, kind, recipe_id')
+    .eq('household_id', householdId).eq('kind', 'cook').gte('date', fromIso).lte('date', toIso);
+  if (error) throw error;
+  write(NIGHTS, { household_id: householdId, rows: data });
+  return data;
+}

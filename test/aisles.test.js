@@ -82,3 +82,10 @@ test('labels', () => {
   assert.equal(aisleLabel('6', guide), 'Aisle 6 · Pasta, rice, Asian & Mexican');
   assert.equal(aisleLabel('front', guide), 'Front of store · Magazines');
 });
+
+test("a shop's own headings match items by their own words", () => {
+  const own = { items: { Gardening: '10', 'Party & Gifts': '4' } };
+  assert.equal(placeFor('gardening gloves', {}, own), 'aisle_10');
+  assert.equal(placeFor('gift cards', {}, own), 'aisle_4');
+  assert.equal(placeFor('carrots', {}, own), 'fruit_veg');
+});

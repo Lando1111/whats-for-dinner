@@ -7,6 +7,7 @@ import { eggsOn, setEggs, isHeadChef, setHeadChef, seenTrophies, foundSecrets } 
 import { secret } from '../lib/trophies.js';
 import { TrophyCabinet } from '../Eggs.jsx';
 import { HouseholdSwitch } from './HouseholdSwitch.jsx';
+import { AisleGuide } from './AisleGuide.jsx';
 import { Icon } from '../icons.jsx';
 
 const WEEKDAYS = [['M', 'Monday', 1], ['T', 'Tuesday', 2], ['W', 'Wednesday', 3], ['T', 'Thursday', 4], ['F', 'Friday', 5], ['S', 'Saturday', 6], ['S', 'Sunday', 0]];
@@ -33,6 +34,7 @@ function Stepper({ label, value, min, max, unit, onChange, disabled }) {
 
 export function Settings({ member, household, reload, say, memberships, userId }) {
   const [switching, setSwitching] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [theme, setThemeState] = useState(getTheme());
   const [motion, setMotionState] = useState(getMotion());
   const [eggs, setEggsState] = useState(eggsOn());
@@ -67,6 +69,14 @@ export function Settings({ member, household, reload, say, memberships, userId }
     if (error) return say(friendly(error), true);
     reload();
   }
+
+  async function saveGuide(guide) {
+    const { error } = await supabase.from('households').update({ settings: { ...s, aisle_guide: guide } }).eq('id', household.id);
+    if (error) { say(friendly(error), true); throw error; }
+    say(guide ? 'Aisle guide saved.' : 'Aisle numbers turned off.');
+    reload();
+  }
+  const guideAisles = new Set(Object.values(s.aisle_guide?.items || {})).size;
 
   return (
     <main class="main">
@@ -132,6 +142,16 @@ export function Settings({ member, household, reload, say, memberships, userId }
             <Stepper label="vegetarian nights" value={s.min_veg_nights ?? 0} min={0} max={7} unit="+" disabled={!isOwner} onChange={(v) => save({ min_veg_nights: v })} /></div>
         </div>
         {!isOwner && <p class="cap" style="margin:8px 0 0">Only the household owner can change units and planning.</p>}
+      </section>
+
+      <section>
+        <h2 class="lbl">Shopping</h2>
+        <button class="card row" style="width:100%;border:0;text-align:left;color:var(--ink);padding:0 12px;min-height:56px" onClick={() => setGuideOpen(true)}>
+          <span style="display:flex;flex-direction:column"><span>Aisle guide</span>
+            <span class="cap">{guideAisles ? `${guideAisles} aisles. The shopping list sorts by aisle.` : isOwner ? "Scan your shop's aisle sign to sort the list by aisle" : 'Not set up yet (the owner can scan one)'}</span></span>
+          <span style="margin-left:auto;display:flex;align-items:center;gap:4px;color:var(--beet);font-weight:700;font-size:15px">{guideAisles || !isOwner ? 'Open' : 'Scan'}<Icon name="next" size={18} stroke={2.4} /></span>
+        </button>
+        {guideOpen && <AisleGuide guide={s.aisle_guide} canEdit={isOwner} onSave={saveGuide} onClose={() => setGuideOpen(false)} />}
       </section>
 
       <section>

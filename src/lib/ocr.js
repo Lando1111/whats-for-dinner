@@ -119,7 +119,7 @@ export async function readBoxes(photo, boxes, onProgress = () => {}) {
     current = { stage: 'reading', index: i, total: boxes.length, progress: 0 };
     onProgress(current);
     const { kind, quad } = boxes[i];
-    await worker.setParameters({ tessedit_pageseg_mode: kind === 'title' ? '6' : '4', preserve_interword_spaces: '1', user_defined_dpi: '300' });
+    await worker.setParameters({ tessedit_pageseg_mode: kind === 'title' || kind === 'sign' ? '6' : '4', preserve_interword_spaces: '1', user_defined_dpi: '300' });
     const { data } = await worker.recognize(forReading(boxes[i].photo || photo, quad), {}, { text: true, blocks: true });
     const lines = [];
     for (const block of data.blocks || []) {

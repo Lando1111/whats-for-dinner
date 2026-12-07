@@ -282,3 +282,8 @@ h1.title { margin: 0; font: 600 24px/30px var(--display); }
 .night-ghost { position: fixed; z-index: 30; width: 160px; padding: 12px 14px; border-radius: 16px; background: var(--raised); box-shadow: var(--sh), 0 12px 28px rgba(58, 46, 38, .25); font-weight: 700; line-height: 20px; pointer-events: none; transform: rotate(-2deg); }
 .move-days { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; padding-left: 36px; }
 .move-days .chipbtn { height: 44px; min-width: 56px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+/* Aisle guide review list */
+.card.guide { list-style: none; margin: 0; padding: 0 12px; }
+.guide-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.guide-row:last-child { border-bottom: 0; }
+.guide-row.flag .field { border-color: var(--beet); }

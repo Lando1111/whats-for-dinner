@@ -138,6 +138,12 @@ export const SIGN_WORDS = {
   Yeast: ['yeast']
 };
 
+// Other headings on Coles' aisle signs that need no extra words (the heading itself is enough), so a
+// scanned sign can be matched to them.
+const MORE_HEADINGS = ['Biscuits - Savoury', 'Cookware', 'Gardening', 'Health & Beauty', 'Imported international', 'Juice',
+  'Lemon juice', 'Make up', 'Nappies', 'Sewing aids', 'Soap & Body wash', 'Spices & Herbs', 'Snacks', 'Water'];
+export const SIGN_HEADINGS = [...new Set([...Object.keys(SIGN_WORDS), ...MORE_HEADINGS])].sort((a, b) => a.localeCompare(b));
+
 // Fresh areas aren't on the sign. Items guessed there stay there, unless one of these headings matches.
 const FRESH = new Set(['fruit_veg', 'meat_seafood', 'fridge', 'deli', 'frozen', 'liquor', 'bakery']);
 const PULLS_FROM_FRESH = new Set(['Eggs', 'Bread', 'Longlife milk', 'Soy Milk']);
@@ -191,6 +197,19 @@ export function guessAisle(name, section, guide) {
   return hit ? aisleId(String(hit[1])) : null;
 }
 
+// Headings the app has no words for (a shop's own, or read from a sign): the heading's own words count,
+// e.g. "Gardening" or "Sewing aids". Each part of "A & B" or "A - B" is tried on its own.
+function ownHeading(name, section, guide) {
+  if (FRESH.has(section)) return null;
+  const n = clean(name);
+  for (const [heading, aisle] of Object.entries(guide.items)) {
+    if (SIGN_WORDS[heading]) continue;
+    const parts = heading.toLowerCase().split(/\s*(?:&|,|\band\b|\s-\s)\s*/).map((p) => p.trim()).filter((p) => p.length > 2);
+    if (parts.some((p) => pattern(p).test(n) || (/[^s]s$/.test(p) && pattern(p.slice(0, -1)).test(n)))) return aisleId(String(aisle));
+  }
+  return null;
+}
+
 // Where an item goes. remembered: the household's choices ({ 'name': { section } }). A remembered aisle
 // wins; a remembered section still gets an aisle from the guide when the item is on the sign.
 export function placeFor(name, remembered = {}, guide = null, fallback = null) {
@@ -202,7 +221,7 @@ export function placeFor(name, remembered = {}, guide = null, fallback = null) {
     if (keys.has(saved)) return saved;
   }
   const section = (saved && !isAisle(saved) ? saved : null) || fallback || guessSection(key);
-  return guessAisle(key, section, guide) || (isAisle(section) ? guessSection(key) : section);
+  return guessAisle(key, section, guide) || (guide?.items ? ownHeading(key, section, guide) : null) || (isAisle(section) ? guessSection(key) : section);
 }
 
 const DRY = ['pantry', 'world', 'snacks', 'drinks', 'household', 'health_beauty', 'baby', 'pet'];

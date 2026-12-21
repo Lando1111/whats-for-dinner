@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useRecipes, saveRecipe, deleteRecipe, setRecipePhoto, SEASON_LIST, PROTEINS, MEAL_TYPES, OCCASIONS, EXTRAS_NAME } from '../lib/data.js';
-import { parseIngredients, parseMethod, splitRecipeText, guessProtein, parseNumber } from '../lib/parse.js';
+import { parseIngredients, parseMethod, guessProtein, parseNumber } from '../lib/parse.js';
 import { formatQty } from '../lib/units.js';
 import { readSharedText } from '../lib/sharetext.js';
 import { supabase, friendly } from '../lib/supabase.js';
@@ -219,13 +219,21 @@ function Form({ existing, household, say }) {
   }
 
   function applyPaste() {
-    const split = splitRecipeText(paste);
-    const parsed = parseIngredients(split ? split.ingredients : paste).map((p) => ({ ...p, quantity: qtyText(p.quantity), unit: p.unit || '', note: p.note || '' }));
+    // A whole copied recipe card (Ingredients / Method headings) also fills the name, serves and method.
+    const card = readSharedText(paste);
+    const whole = card.paste === undefined;
+    const parsed = parseIngredients(whole ? card.ingredients : paste).map((p) => ({ ...p, quantity: qtyText(p.quantity), unit: p.unit || '', note: p.note || '' }));
     const keep = lines.filter((l) => l.name.trim());
     setLines([...keep, ...parsed]);
-    if (!r.protein && parsed.length) set('protein', guessProtein([...keep, ...parsed].map((x) => x.name)));
-    if (split && !method.trim()) setMethod(parseMethod(split.method).join('\n'));
-    if (/\b(cups?|tbsp|tsp)\b/i.test(paste) && /\b(oz|lb|°F)\b/.test(paste)) set('measure_system', 'US');
+    const us = /\b(cups?|tbsp|tsp|tablespoons?|teaspoons?)\b/i.test(paste) && /(\b|\d)(oz|lbs?)\b|°\s?F\b/i.test(paste);
+    setR((cur) => ({
+      ...cur,
+      protein: cur.protein || (parsed.length ? guessProtein([...keep, ...parsed].map((x) => x.name)) : null),
+      title: cur.title.trim() || (whole && card.title) || cur.title,
+      servings: whole && card.servings && !existing ? card.servings : cur.servings,
+      measure_system: us ? 'US' : cur.measure_system
+    }));
+    if (whole && card.method && !method.trim()) setMethod(parseMethod(card.method).join('\n'));
     setPaste(null);
     const flagged = parsed.filter((p) => !p.ok).length;
     say(flagged ? `${parsed.length} lines added. Check the ${flagged} highlighted.` : `${parsed.length} lines added`);
@@ -319,7 +327,7 @@ function Form({ existing, household, say }) {
           {paste !== null && (
             <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
               <label class="sr" for="paste">Paste ingredients</label>
-              <textarea id="paste" class="field area" rows={6} value={paste} onInput={(e) => setPaste(e.currentTarget.value)} placeholder={'One per line, e.g.\n500 g beef mince\n1 brown onion, diced\n2 x 400 g tins kidney beans'} />
+              <textarea id="paste" class="field area" rows={6} value={paste} onInput={(e) => setPaste(e.currentTarget.value)} placeholder={'One per line, or a whole copied recipe, e.g.\n500 g beef mince\n1 brown onion, diced\n2 x 400 g tins kidney beans'} />
               <button type="button" class="btn outline" disabled={!paste.trim()} onClick={applyPaste}>Add these lines</button>
             </div>
           )}

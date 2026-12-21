@@ -4,6 +4,7 @@ import { applyTheme, getTheme } from './lib/theme.js';
 import { applyMotion } from './lib/motion.js';
 import './styles.css';
 import { registerSW } from 'virtual:pwa-register';
+import { looksLikeRecipeText, sharedLink } from './lib/sharetext.js';
 
 // Install updates as soon as they're published: check when the app opens, whenever it's brought
 // back to the front, and hourly. A new version reloads the app once it's installed.
@@ -20,11 +21,13 @@ registerSW({
 applyTheme(getTheme());
 applyMotion();
 
-// Opened from Android's Share menu: ?url=…&text=… → import that link as a new recipe.
+// Opened from Android's Share menu: ?url=…&text=… → a new recipe from the shared recipe text
+// (selected on the page), or else from the link.
 const q = new URLSearchParams(location.search);
 if (q.has('url') || q.has('text')) {
-  const shared = `${q.get('url') || ''} ${q.get('text') || ''}`.match(/https?:\/\/\S+/);
-  if (shared) { try { sessionStorage.setItem('wfd-share', shared[0]); } catch { /* ignore */ } }
+  const all = `${q.get('text') || ''}\n${q.get('url') || ''}`;
+  const shared = looksLikeRecipeText(all) ? ['wfd-share-text', all] : sharedLink(all) ? ['wfd-share', sharedLink(all)] : null;
+  if (shared) { try { sessionStorage.setItem(...shared); } catch { /* ignore */ } }
   history.replaceState(null, '', `${location.pathname}${shared ? '#/recipe/new' : location.hash}`);
 }
 render(<App />, document.getElementById('app'));

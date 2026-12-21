@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readSharedText, looksLikeRecipeText, sharedLink } from '../src/lib/sharetext.js';
+import { parseIngredients, parseMethod } from '../src/lib/parse.js';
+
+const card = readFileSync(new URL('./fixtures/shared-recipe-card.txt', import.meta.url), 'utf8');
+
+test('shared recipe card from a browser', () => {
+  assert.ok(looksLikeRecipeText(card));
+  const r = readSharedText(card);
+  assert.equal(r.title, 'Salmon Bowls');
+  assert.equal(r.servings, 5);
+  assert.equal(r.url, 'https://tastesbetterfromscratch.com/salmon-bowls/');
+  const ing = parseIngredients(r.ingredients);
+  assert.equal(ing.length, 18);
+  assert.equal(ing[0].name, 'salmon fillets');
+  assert.equal(ing[0].quantity, 5);
+  assert.ok(!ing.some((l) => /teriyaki|▢/i.test(l.name)));
+  const steps = parseMethod(r.method);
+  assert.equal(steps.length, 5);
+  assert.match(steps[0], /^Whisk/);
+  assert.ok(!r.method.includes('Leftover'));
+});
+
+test('shared text without headings goes to Paste a list', () => {
+  const r = readSharedText('500 g beef mince\n1 brown onion\n2 x 400 g tins kidney beans');
+  assert.deepEqual(Object.keys(r).sort(), ['paste', 'url']);
+  assert.match(r.paste, /^500 g beef mince/);
+});
+
+test('a plain shared link is not recipe text', () => {
+  assert.equal(looksLikeRecipeText('Salmon Bowls https://example.com/salmon'), false);
+  assert.equal(sharedLink('Look https://example.com/a?b=1.'), 'https://example.com/a?b=1');
+});

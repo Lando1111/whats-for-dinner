@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { useRecipes, saveRecipe, deleteRecipe, setRecipePhoto, SEASON_LIST, PROTEINS, MEAL_TYPES, OCCASIONS, EXTRAS_NAME } from '../lib/data.js';
 import { parseIngredients, parseMethod, splitRecipeText, guessProtein, parseNumber } from '../lib/parse.js';
 import { formatQty } from '../lib/units.js';
+import { readSharedText } from '../lib/sharetext.js';
 import { supabase, friendly } from '../lib/supabase.js';
 import { go, back } from '../lib/router.js';
 import { Icon } from '../icons.jsx';
@@ -23,7 +24,7 @@ function siteSystem(site = '', text = '') {
   if (known) return known[1];
   if (/\.au$/.test(host)) return 'AU';
   if (/\.uk$/.test(host)) return 'UK';
-  if (/\b(\d+\s*-?\s*ounces?|oz|pounds?|lbs?|quarts?|pints?|sticks? of butter)\b|°\s?F\b/i.test(text)) return 'US';
+  if (/\b(\d+\s*-?\s*ounces?|oz|pounds?|lbs?|quarts?|pints?|sticks? of butter)\b|\d(?:oz|lbs?)\b|°\s?F\b/i.test(text)) return 'US';
   return 'metric';
 }
 
@@ -86,6 +87,23 @@ function Form({ existing, household, say }) {
     say(`Imported from ${data.site}. Check the measurements${flagged ? ` and the ${flagged} highlighted lines` : ''}, then save.`);
   }
 
+  // Recipe text selected on a web page and shared to the app.
+  function applySharedText(raw) {
+    const got = readSharedText(raw);
+    const site = got.url ? new URL(got.url).hostname.replace(/^www\./, '') : '';
+    if (got.paste !== undefined) {
+      setPaste(got.paste);
+      if (got.url) setR((cur) => ({ ...cur, source_url: got.url, source_note: site }));
+      return say('Shared text is in Paste a list. Check it, then tap Add these lines.');
+    }
+    const parsed = parseIngredients(got.ingredients).map((p) => ({ ...p, quantity: qtyText(p.quantity), unit: p.unit || '', note: p.note || '' }));
+    setR((cur) => ({ ...cur, title: got.title || cur.title, servings: got.servings || cur.servings, source_url: got.url || cur.source_url, source_note: site || cur.source_note, measure_system: siteSystem(site, `${got.ingredients}\n${got.method}`), protein: cur.protein || (parsed.length ? guessProtein(parsed.map((x) => x.name)) : null) }));
+    if (parsed.length) setLines(parsed);
+    if (got.method) setMethod(parseMethod(got.method).join('\n'));
+    const flagged = parsed.filter((p) => !p.ok).length;
+    say(`Recipe read from the shared text. Check the measurements${flagged ? ` and the ${flagged} highlighted lines` : ''}, then save.`);
+  }
+
   function applyPhoto(res) {
     setPageFiles(null);
     setAgain(null);
@@ -146,9 +164,14 @@ function Form({ existing, household, say }) {
   }
 
   useEffect(() => {
-    let shared = null;
-    try { shared = sessionStorage.getItem('wfd-share'); sessionStorage.removeItem('wfd-share'); } catch { /* ignore */ }
-    if (shared && !existing) importLink(shared);
+    let shared = null, sharedText = null;
+    try {
+      shared = sessionStorage.getItem('wfd-share'); sessionStorage.removeItem('wfd-share');
+      sharedText = sessionStorage.getItem('wfd-share-text'); sessionStorage.removeItem('wfd-share-text');
+    } catch { /* ignore */ }
+    if (existing) return;
+    if (sharedText) applySharedText(sharedText);
+    else if (shared) importLink(shared);
   }, []);
 
   const set = (k, v) => setR({ ...r, [k]: v });
@@ -241,7 +264,7 @@ function Form({ existing, household, say }) {
             <input id="link" class="field" type="url" inputmode="url" placeholder="Paste a recipe link" value={link} onInput={(e) => setLink(e.currentTarget.value)} />
             <button class="btn outline" style="height:48px;padding:0 14px" disabled={!link.trim() || importing}>{importing ? 'Reading…' : 'Import'}</button>
           </div>
-          <span class="cap">{importing ? 'Reading the recipe from the website…' : 'Tip: on a recipe website, tap Share → What\'s for Dinner? to do this in one step.'}</span>
+          <span class="cap">{importing ? 'Reading the recipe from the website…' : 'Tip: on a recipe website, tap Share → What\'s for Dinner? to do this in one step. If a site won\'t import, select the recipe text and share that instead.'}</span>
           <PickPhoto title="Photos of a recipe" label="Read a recipe from photos" style="height:48px" onFile={(f) => setPageFiles([f])} onFiles={setPageFiles} />
           <span class="cap">From a cookbook or recipe card. The text is read on this phone.</span>
         </form>

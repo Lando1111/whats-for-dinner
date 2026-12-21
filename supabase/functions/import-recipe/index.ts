@@ -86,7 +86,7 @@ Deno.serve(async (req) => {
     const res = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(12000) });
     // Some sites (e.g. Cloudflare's bot check) only let real browsers in, so a server can never read them.
     if (res.headers.get('cf-mitigated') || ((res.status === 403 || res.status === 429) && res.headers.get('server') === 'cloudflare')) {
-      return json(req, { error: 'This website only lets web browsers read it, so the app can\'t import from the link. Copy the recipe from the page and use Paste a list.', blocked: true }, 422);
+      return json(req, { error: 'This website only lets web browsers read it, so the app can\'t import from the link. Select the recipe on the page and share it to the app, or copy it and use Paste a list.', blocked: true }, 422);
     }
     if (!res.ok) return json(req, { error: `The website said no (error ${res.status}). Try pasting the recipe text instead.` }, 422);
     html = (await res.text()).slice(0, 3_000_000);

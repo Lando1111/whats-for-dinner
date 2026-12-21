@@ -88,8 +88,10 @@ function Form({ existing, household, say }) {
   }
 
   // Recipe text selected on a web page and shared to the app.
-  function applySharedText(raw) {
-    const got = readSharedText(raw);
+  function applySharedText(stored) {
+    let shared = { text: stored, title: '' };
+    try { shared = JSON.parse(stored); } catch { /* plain text */ }
+    const got = readSharedText(shared.text, shared.title);
     const site = got.url ? new URL(got.url).hostname.replace(/^www\./, '') : '';
     if (got.paste !== undefined) {
       setPaste(got.paste);

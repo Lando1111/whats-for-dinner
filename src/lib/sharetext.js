@@ -18,18 +18,29 @@ export function sharedLink(raw) {
 /** Does shared text look like a recipe rather than just a link? */
 export function looksLikeRecipeText(raw) {
   const t = (raw || '').replace(/https?:\/\/\S+/g, '').trim();
-  return t.split(/\n/).filter((l) => l.trim()).length >= 3 && t.length >= 40;
+  // Some apps send a selection as one long line, so a long text with an Ingredients heading counts too.
+  return (t.split(/\n/).filter((l) => l.trim()).length >= 3 && t.length >= 40) || (t.length >= 120 && /\bingredients\b/i.test(t));
 }
 
 /**
- * Shared text → { title, servings, ingredients, method, url } (ingredients and method as text for the
+ * Shared text (and the page's title, if sent) → { title, servings, ingredients, method, url } (ingredients and method as text for the
  * normal parsers), or { paste } when there are no Ingredients / Method headings to go by.
  */
-export function readSharedText(raw) {
+export function readSharedText(raw, pageTitle = '') {
   const url = sharedLink(raw);
   let text = (raw || '')
     .replace(/\r/g, '')
-    .replace(/https?:\/\/\S+/g, '')
+    .replace(/https?:\/\/\S+/g, '');
+  // Text that arrived as one line: break it at checkbox marks and recipe-card headings.
+  const flat = text.split('\n').filter((l) => l.trim()).length < 3;
+  if (flat) {
+    text = text
+      .replace(/\s*[▢☐□◻]\s*/g, '\n')
+      .replace(/\s+(?=(?:Ingredients|Instructions|Method|Directions|Notes|Nutrition|Equipment)\b(?!\s*[a-z]))/g, '\n')
+      .replace(/(\b(?:Ingredients|Instructions|Method|Directions|Notes|Nutrition|Equipment)\b)\s+/g, '$1\n')
+      .replace(/(\b(?:Servings?|Prep Time|Cook Time|Total Time)\b[^\n]*?\d+(?:\s*(?:minutes?|mins?|hours?))?)\s+/gi, '$1\n');
+  }
+  text = text
     .replace(CHECKBOX, '')
     .split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).join('\n')
     .replace(/^\s*["“”]+|["“”]+\s*$/g, '') // Chrome wraps a shared selection in quotes
@@ -44,10 +55,10 @@ export function readSharedText(raw) {
   const method = stop >= 0 ? split.method.slice(0, stop) : split.method;
   const ingredients = split.ingredients.split(STOP)[0];
   return {
-    title: titleLine ? tidyTitle(titleLine) : '',
+    title: tidyTitle(titleLine || pageTitle.replace(/\s+[-|–—:]\s+[^-|–—:]+$/, '')),
     servings: findServings(head) || findServings(text),
     ingredients: ingredients.trim(),
-    method: method.trim(),
+    method: (flat ? method.replace(/([.!?])\s+(?=[A-Z])/g, '$1\n') : method).trim(),
     url
   };
 }

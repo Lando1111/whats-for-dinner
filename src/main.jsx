@@ -26,7 +26,7 @@ applyMotion();
 const q = new URLSearchParams(location.search);
 if (q.has('url') || q.has('text')) {
   const all = `${q.get('text') || ''}\n${q.get('url') || ''}`;
-  const shared = looksLikeRecipeText(all) ? ['wfd-share-text', all] : sharedLink(all) ? ['wfd-share', sharedLink(all)] : null;
+  const shared = looksLikeRecipeText(all) ? ['wfd-share-text', JSON.stringify({ text: all, title: q.get('title') || '' })] : sharedLink(all) ? ['wfd-share', sharedLink(all)] : null;
   if (shared) { try { sessionStorage.setItem(...shared); } catch { /* ignore */ } }
   history.replaceState(null, '', `${location.pathname}${shared ? '#/recipe/new' : location.hash}`);
 }

@@ -33,3 +33,17 @@ test('a plain shared link is not recipe text', () => {
   assert.equal(looksLikeRecipeText('Salmon Bowls https://example.com/salmon'), false);
   assert.equal(sharedLink('Look https://example.com/a?b=1.'), 'https://example.com/a?b=1');
 });
+
+test('a selection that arrives as one line', () => {
+  const flat = card.replace(/\n(?!https)/g, ' ');
+  assert.ok(looksLikeRecipeText(flat));
+  const r = readSharedText(flat, 'Salmon Bowls - Tastes Better From Scratch');
+  assert.equal(r.title, 'Salmon Bowls');
+  assert.equal(r.servings, 5);
+  const ing = parseIngredients(r.ingredients);
+  assert.equal(ing.length, 18);
+  assert.equal(ing[9].name, 'low-sodium soy sauce');
+  assert.match(r.method, /^Whisk/);
+  assert.ok(!r.method.includes('Leftover'));
+  assert.equal(parseMethod(r.method).length, 5);
+});

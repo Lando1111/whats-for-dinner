@@ -16,10 +16,12 @@ export function sharedLink(raw) {
 }
 
 /** Does shared text look like a recipe rather than just a link? */
-export function looksLikeRecipeText(raw) {
-  const t = (raw || '').replace(/https?:\/\/\S+/g, '').trim();
-  // Some apps send a selection as one long line, so a long text with an Ingredients heading counts too.
-  return (t.split(/\n/).filter((l) => l.trim()).length >= 3 && t.length >= 40) || (t.length >= 120 && /\bingredients\b/i.test(t));
+// Anything more than the page's title counts (a selection can arrive as one line, or cut short);
+// text the reader can't split lands in Paste a list, so nothing shared is lost.
+export function looksLikeRecipeText(raw, pageTitle = '') {
+  const t = (raw || '').replace(/https?:\/\/\S+/g, '').replace(/^\s*["“”]+|["“”]+\s*$/g, '').trim();
+  if (pageTitle && t === pageTitle.trim()) return false;
+  return t.length >= 40 && (t.split(/\n/).filter((l) => l.trim()).length >= 2 || t.length >= 60);
 }
 
 /**

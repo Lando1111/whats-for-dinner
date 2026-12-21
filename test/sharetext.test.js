@@ -31,6 +31,9 @@ test('shared text without headings goes to Paste a list', () => {
 
 test('a plain shared link is not recipe text', () => {
   assert.equal(looksLikeRecipeText('Salmon Bowls https://example.com/salmon'), false);
+  const long = 'Salmon Bowls with teriyaki sauce, mango and avocado - Tastes Better From Scratch';
+  assert.equal(looksLikeRecipeText(`${long} https://example.com/salmon`, long), false);
+  assert.equal(looksLikeRecipeText('"5 salmon fillets, 4-6oz each 2 cups dry jasmine rice 1 1/2 cups edamame" https://example.com/s'), true);
   assert.equal(sharedLink('Look https://example.com/a?b=1.'), 'https://example.com/a?b=1');
 });
 

@@ -83,6 +83,8 @@ h1.title { margin: 0; font: 600 24px/30px var(--display); }
 .empty img { width: 96px; height: 96px; }
 
 .toast { position: fixed; left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 528px; margin: 0 auto; background: var(--raised); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(58, 46, 38, .22); border-radius: 16px; padding: 12px 16px; font-size: 15px; z-index: 10; }
+.toast.msg { z-index: 40; }
+.toast.msg.top, .app:has(.scrim, .toast.undo) .toast.msg { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
 .toast.err { border-color: var(--beet); }
 .av { width: 40px; height: 40px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
 
@@ -107,6 +109,7 @@ h1.title { margin: 0; font: 600 24px/30px var(--display); }
 .footer-bar { position: sticky; bottom: 0; margin-top: auto; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--raised); border-top: 1px solid var(--line); display: flex; gap: 12px; z-index: 5; }
 .main.no-tabs:has(.footer-bar) { padding-bottom: 0; }
 .main.no-tabs > .footer-bar { margin-left: -16px; margin-right: -16px; }
+.main.flush > .footer-bar { margin-left: 0; margin-right: 0; }
 .field.area { height: auto; padding: 10px 12px; line-height: 24px; resize: vertical; }
 .field.sm { height: 44px; padding: 0 8px; }
 .ing-row { display: grid; grid-template-columns: 64px 72px minmax(0, 1fr) 44px; gap: 6px; align-items: center; }

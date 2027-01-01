@@ -2,9 +2,11 @@
 import { useState } from 'preact/hooks';
 import { switchHousehold, startHousehold, ROLE_LABEL } from '../lib/households.js';
 import { friendly } from '../lib/supabase.js';
+import { useBack } from '../lib/back.js';
 import { Icon } from '../icons.jsx';
 
 export function HouseholdSwitch({ memberships, current, userId, onClose, say }) {
+  useBack(onClose);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
   const [name, setName] = useState('');

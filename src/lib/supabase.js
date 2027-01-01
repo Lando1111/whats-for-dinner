@@ -11,6 +11,15 @@ const SESSION = 'sb-tfhwvccqmwtbrhqqfcdn-auth-token';
 // Supabase removes it only when the person signs out or the server says it's no longer valid.
 export const savedSession = () => { const s = read(SESSION); return s?.user?.id ? s : null; };
 
+// How many requests that may change something are still waiting for an answer.
+let changing = 0;
+export const writing = () => changing > 0;
+async function countedFetch(input, init = {}) {
+  if (/^(get|head)$/i.test(init.method || 'GET')) return guardedFetch(input, init);
+  changing++;
+  try { return await guardedFetch(input, init); } finally { changing--; }
+}
+
 async function guardedFetch(input, init = {}) {
   const url = typeof input === 'string' ? input : input.url || String(input);
   const data = url.includes('/rest/v1/');
@@ -27,7 +36,7 @@ async function guardedFetch(input, init = {}) {
 }
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-  global: { fetch: guardedFetch },
+  global: { fetch: countedFetch },
   auth: { storageKey: SESSION, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }
 });
 
@@ -41,6 +50,7 @@ export function friendly(error) {
   if (!error) return '';
   const msg = error.message || String(error);
   if (/rate limit/i.test(msg)) return 'Too many emails sent. Wait a few minutes and try again.';
+  if (/invite link/i.test(msg)) return 'This invite link has expired or has already been used. Ask for a new one.';
   if (/expired|invalid.*(otp|token)/i.test(msg)) return 'That code has expired or is wrong. Send a new one.';
   if (/Failed to fetch|NetworkError|TimeoutError|AbortError|timed out/i.test(msg)) return "You're offline. Try again when you have reception.";
   return msg;

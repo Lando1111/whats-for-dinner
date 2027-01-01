@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { loadPhoto, rotateQuarter, straighten, readBoxes, stopReading } from '../lib/ocr.js';
 import { joinIngredientLines, joinMethodLines, findServings, tidyTitle, guessSystem } from '../lib/ocrtext.js';
+import { useBack } from '../lib/back.js';
 import { Icon } from '../icons.jsx';
 import { PickPhoto } from '../PickPhoto.jsx';
 
@@ -76,6 +77,9 @@ export function PhotoImport({ file, files, onDone, onCancel, only = null, start 
     return () => { gone = true; };
   }, []);
   useEffect(() => () => { urls.current.forEach((u) => URL.revokeObjectURL(u)); stopReading(); }, []);
+
+  // Back goes to the step before, then closes.
+  useBack(() => { if (!reading && step > 0) { setStep(step - 1); setActive(0); return false; } onCancel(); });
 
   const cur = steps[step];
   const list = boxes[cur.key];

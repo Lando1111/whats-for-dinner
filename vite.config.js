@@ -14,7 +14,7 @@ export default defineConfig({
   plugins: [
     preact(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt', // src/lib/update.js chooses the moment
       injectRegister: false,
       includeAssets: ['icons/*'],
       manifest: {

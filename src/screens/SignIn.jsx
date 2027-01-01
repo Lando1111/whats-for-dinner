@@ -1,9 +1,11 @@
 import { useState } from 'preact/hooks';
 import { supabase, friendly, APP_URL } from '../lib/supabase.js';
+import { useHold } from '../lib/update.js';
 
 export function SignIn({ say, invited }) {
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('wfd-email') || ''; } catch { return ''; } });
   const [step, setStep] = useState('email');
+  useHold(step === 'code');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);

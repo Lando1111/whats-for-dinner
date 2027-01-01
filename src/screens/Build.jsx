@@ -3,7 +3,9 @@ import { useRecipes, useMissingRecipes, isoDate, fromIso, EXTRAS_NAME } from '..
 import { loadPlan, loadExtras, savedWeek, weekDatesFrom } from '../lib/plan.js';
 import { go, back } from '../lib/router.js';
 import { onWake, retrySoon } from '../lib/wake.js';
+import { weekName, weekRange, weeksFromNow } from '../lib/week.js';
 import { ShopChecklist } from './ShopChecklist.jsx';
+import { draftName } from '../lib/drafts.js';
 import { Icon } from '../icons.jsx';
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -55,7 +57,10 @@ export function Build({ start, household, say, userId }) {
     <main class="main no-tabs">
       <header class="row-head" style="gap:4px">
         <button class="icon-btn" aria-label="Back" style="margin-left:-10px" onClick={() => back('week')}><Icon name="back" /></button>
-        <h1 class="title">Build shopping list</h1>
+        <div style="display:flex;flex-direction:column">
+          <h1 class="title">Build shopping list</h1>
+          <span style="line-height:22px">{start ? `${weekName(weeksFromNow(fromIso(start)))} · ` : ''}{weekRange(dates[0], dates[6])}</span>
+        </div>
       </header>
       <p style="margin:0;font-size:15px;line-height:22px">Tick what you're <strong>missing</strong>. Everything else you've already got.</p>
       {plan && (
@@ -69,7 +74,7 @@ export function Build({ start, household, say, userId }) {
       {trouble === 'none' && !plan ? <p style="margin:0">Can't load this week right now. It will try again when you have reception.</p> : !open.current ? <p class="cap">Loading…</p> : sources.length === 0 ? (
         <div class="empty"><p style="margin:0;font-weight:700">Nothing to build from</p><p class="cap" style="margin:0">Plan some dinners or bake &amp; prep for this week first.</p><a class="btn" href="#/week">Back to the week</a></div>
       ) : (
-        <ShopChecklist sources={sources} household={household} userId={userId} say={say} onDone={() => go('shopping')} />
+        <ShopChecklist sources={sources} household={household} userId={userId} say={say} draft={draftName(userId, household.id, `build:${dates[0]}`)} onDone={() => go('shopping')} />
       )}
     </main>
   );

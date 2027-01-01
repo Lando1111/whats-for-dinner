@@ -1,4 +1,5 @@
 // Easter egg pieces. All decorative: hidden from screen readers, and skipped when animations are off.
+import { useBack } from './lib/back.js';
 import { useEffect, useState } from 'preact/hooks';
 import { TROPHIES, foundSecrets, seenTrophies } from './lib/eggs.js';
 import { motionOn } from './lib/motion.js';
@@ -84,6 +85,7 @@ export function EasterEgg({ colour, onFind }) {
 
 // Settings → Trophy cabinet.
 export function TrophyCabinet({ household, onClose }) {
+  useBack(onClose);
   const earned = seenTrophies(household.id);
   const found = foundSecrets();
   const has = (t) => (t.secret ? found.has(t.id) : earned.has(t.id));

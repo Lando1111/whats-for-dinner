@@ -4,9 +4,11 @@ import { useRef, useState } from 'preact/hooks';
 import { useSectionOrder, saveSectionOrder } from '../lib/prefs.js';
 import { orderGroups, groupLabel } from '../lib/aisles.js';
 import { friendly } from '../lib/supabase.js';
+import { useBack } from '../lib/back.js';
 import { Icon } from '../icons.jsx';
 
 export function AisleOrder({ onClose, say, guide = null }) {
+  useBack(onClose);
   const saved = useSectionOrder();
   const [list, setList] = useState(() => orderGroups(saved, guide).map((s) => s.id));
   const LABEL = Object.fromEntries(list.map((id) => [id, groupLabel(id, guide)]));

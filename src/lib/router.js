@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
+import { pageBefore, whenSettled } from './back.js';
 
-// Hash routes: #/week, #/shopping, #/recipes, #/recipe/<id>, #/recipe/<id>/edit, #/recipe/new,
+// Hash routes: #/week, #/shopping, #/recipes, #/recipe/<id>, #/recipe/<id>/x2 (doubled),
+// #/recipe/<id>/edit, #/recipe/new,
 // #/build, #/settings, #/household, #/join/<token>
 export function parseHash() {
   const parts = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
@@ -17,5 +19,5 @@ export function useRoute() {
   return route;
 }
 
-export const go = (path) => { location.hash = `#/${path}`; };
-export const back = (fallback) => { if (history.length > 1) history.back(); else go(fallback); };
+export const go = (path) => whenSettled(() => { location.hash = `#/${path}`; });
+export const back = (fallback) => whenSettled(() => { if (pageBefore()) history.back(); else go(fallback); });

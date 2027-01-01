@@ -1,11 +1,13 @@
 // One photo button for the whole app. Newer Android phones open the gallery for a plain file
 // picker and leave out the camera, so this asks first: take a photo, or choose one.
 import { useRef, useState } from 'preact/hooks';
+import { useBack } from './lib/back.js';
 import { Icon } from './icons.jsx';
 
 // onFiles (optional): lets the gallery pick several photos at once and gets them all.
 export function PickPhoto({ onFile, onFiles, label, class: cls = 'btn outline', style, disabled, title = 'Add a photo' }) {
   const [open, setOpen] = useState(false);
+  useBack(() => setOpen(false), open);
   const camRef = useRef();
   const galRef = useRef();
   const got = (e) => {

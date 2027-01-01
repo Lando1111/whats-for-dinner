@@ -5,6 +5,8 @@ import { loadPlan, addNight, leftoversBlocked, planRecipe, clearNight, updateNig
 import { onWake, retrySoon } from '../lib/wake.js';
 import { checkMove, dayName } from '../lib/movenight.js';
 import { Recipes } from './Recipes.jsx';
+import { useBack } from '../lib/back.js';
+import { weekName, weekRange, rememberWeek, rememberedOffset } from '../lib/week.js';
 import { Icon } from '../icons.jsx';
 import { HouseholdSwitch, HouseholdChip } from './HouseholdSwitch.jsx';
 import { confetti, buzz, motionOn } from '../lib/motion.js';
@@ -19,7 +21,6 @@ const writeList = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); 
 const TROPHY_NAME = Object.fromEntries(TROPHIES.map((t) => [t.id, t.name]));
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function weekStart(offsetWeeks = 0) {
   const d = new Date();
@@ -30,11 +31,15 @@ export function weekStart(offsetWeeks = 0) {
 
 const dayLabel = (iso) => { const d = fromIso(iso); return `${DAY[d.getDay()]} ${d.getDate()}`; };
 
+// A doubled night opens its recipe doubled.
+const recipeLink = (id, planned) => `#/recipe/${id}${planned?.multiplier === 2 ? '/x2' : ''}`;
+
 export function Week({ household, member, say, memberships, userId }) {
   const [switching, setSwitching] = useState(false);
   const canEdit = member.role !== 'shopping';
   const recipes = useRecipes();
-  const [offset, setOffset] = useState(0);
+  const [offset, setWeek] = useState(rememberedOffset);
+  const setOffset = (n) => { setWeek(n); rememberWeek(weekStart(n)); };
   const [plan, setPlan] = useState([]);
   const [ahead, setAhead] = useState([]); // the six nights after this week, for choosing leftovers nights
   const [loaded, setLoaded] = useState(null); // Monday of the week `plan` holds
@@ -46,6 +51,7 @@ export function Week({ household, member, say, memberships, userId }) {
   const [busy, setBusy] = useState(false);
   const [extras, setExtras] = useState([]);
   const [pickingExtra, setPickingExtra] = useState(false);
+  useBack(() => setPickingExtra(false), pickingExtra);
   const [fresh, setFresh] = useState({}); // date → order, for nights Fill the week just planned
   const now = useNow();
   const eggs = eggsOn();
@@ -230,9 +236,8 @@ export function Week({ household, member, say, memberships, userId }) {
     setBusy(false);
   }
 
-  const end = fromIso(dates[6]);
-  const range = `${DAY[start.getDay()]} ${start.getDate()}${start.getMonth() !== end.getMonth() ? ' ' + MON[start.getMonth()] : ''} – ${DAY[end.getDay()]} ${end.getDate()} ${MON[end.getMonth()]}`;
-  const label = offset === 0 ? 'This week' : offset === 1 ? 'Next week' : offset === -1 ? 'Last week' : `${Math.abs(offset)} weeks ${offset > 0 ? 'ahead' : 'ago'}`;
+  const range = weekRange(dates[0], dates[6]);
+  const label = weekName(offset);
   const emptyFuture = dates.filter((d) => d >= todayIso && !byDate[d]).length;
 
   return (
@@ -290,7 +295,7 @@ export function Week({ household, member, say, memberships, userId }) {
               aria-label={`${LONG[fromIso(iso).getDay()]} ${fromIso(iso).getDate()}: ${title}`}
               onPointerDown={(e) => pressStart(e, iso)}
               onContextMenu={(e) => p && canEdit && e.preventDefault()}
-              onClick={() => { if (skipClick.current || !shown) return; canEdit && ready ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`); }}>
+              onClick={() => { if (skipClick.current || !shown) return; canEdit && ready ? setOpen(iso) : r && (location.hash = recipeLink(r.id, p)); }}>
               <div class="pic">
                 {kind === 'out' ? <Icon name="out" size={32} stroke={1.8} /> : photo ? <img src={photo} alt="" /> : kind === 'empty' ? ready && <Icon name="plus" size={28} /> : <Icon name="bowl" size={30} stroke={1.8} />}
                 <span class="day">{isToday ? `Tonight · ${dayLabel(iso)}` : dayLabel(iso)}{p?.locked && <Icon name="lock" size={13} stroke={2.6} />}</span>
@@ -325,7 +330,7 @@ export function Week({ household, member, say, memberships, userId }) {
               return (
                 <li>
                   {photo ? <img class="thumb" style="width:44px;height:44px" src={photo} alt="" /> : <span class="thumb" style="width:44px;height:44px;background:var(--butter);display:flex;align-items:center;justify-content:center"><Icon name="bowl" size={20} /></span>}
-                  <a class="shop-text" href={`#/recipe/${x.recipe_id}`} style="text-decoration:none;color:var(--ink)"><span class="nm" style="font-weight:700">{r?.title || noRecipe(x.recipe_id)}</span></a>
+                  <a class="shop-text" href={recipeLink(x.recipe_id, x)} style="text-decoration:none;color:var(--ink)"><span class="nm" style="font-weight:700">{r?.title || noRecipe(x.recipe_id)}</span></a>
                   {canEdit && ready ? (
                     <>
                       <button class="x2" style="height:40px;min-width:52px;font-size:16px" aria-pressed={x.multiplier === 2 ? 'true' : 'false'} aria-label={`Double ${r?.title || 'it'}`} onClick={() => extraRun(() => updateExtra(x.id, { multiplier: x.multiplier === 2 ? 1 : 2 }))}>×2</button>
@@ -370,6 +375,8 @@ function NightSheet({ date, plan, ahead, recipes, household, say, recent, dates,
   const rById = Object.fromEntries(recipes.map((r) => [r.id, r]));
   const recipe = row && rById[row.recipe_id];
   const [picking, setPicking] = useState(false);
+  useBack(onClose);
+  useBack(() => setPicking(false), picking);
   const [rolling, setRolling] = useState(false);
   const [surprised, setSurprised] = useState(false);
   const [golden, setGolden] = useState(false);
@@ -459,7 +466,7 @@ function NightSheet({ date, plan, ahead, recipes, household, say, recent, dates,
           </div>
 
           {row?.kind === 'cook' && recipe && (
-            <a key={recipe.id} href={`#/recipe/${recipe.id}`} class={`listrow${surprised ? ' pop' : ''}${golden ? ' golden' : ''}`} style="min-height:72px;background:var(--surface);border-radius:16px;padding:8px;border:0;position:relative">
+            <a key={recipe.id} href={recipeLink(recipe.id, row)} class={`listrow${surprised ? ' pop' : ''}${golden ? ' golden' : ''}`} style="min-height:72px;background:var(--surface);border-radius:16px;padding:8px;border:0;position:relative">
               {golden && <span class="chef-stamp">Chef's pick</span>}
               {urls[recipe.photo_path] ? <img class="thumb" style="width:72px;height:56px" src={urls[recipe.photo_path]} alt="" /> : <span class="thumb" style="width:72px;height:56px;background:var(--duck);display:flex;align-items:center;justify-content:center"><Icon name="bowl" /></span>}
               <span style="display:flex;flex-direction:column"><span style="font-weight:700">{recipe.title}</span><span class="cap">Tap to open the recipe</span></span>

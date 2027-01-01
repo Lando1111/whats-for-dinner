@@ -42,7 +42,8 @@ export function App() {
   const [peekReady, setPeekReady] = useState(false);
 
   const say = useCallback((text, err = false) => {
-    setToast({ text, err });
+    // At the top while a pop-up or Undo is showing, so it covers neither.
+    setToast({ text, err, top: !!document.querySelector('.scrim, .toast.undo') });
     setTimeout(() => setToast((t) => (t && t.text === text ? null : t)), 4500);
   }, []);
 
@@ -118,7 +119,7 @@ export function App() {
     else if (name === 'build' && canEdit) screen = <Build {...props} start={route.param} />;
     else if (name === 'recipes') screen = <Recipes canEdit={canEdit} />;
     else if (name === 'recipe' && (route.param === 'new' || route.sub === 'edit') && canEdit) screen = <RecipeEdit {...props} id={route.param} />;
-    else if (name === 'recipe' && route.param) screen = <Recipe {...props} id={route.param} canEdit={canEdit} />;
+    else if (name === 'recipe' && route.param) screen = <Recipe {...props} key={`${member.household_id}|${route.param}|${route.sub}`} id={route.param} startDoubled={route.sub === 'x2'} canEdit={canEdit} />;
     else screen = <Week {...props} />;
   }
 
@@ -141,7 +142,7 @@ export function App() {
         </div>
       )}
       {peekReady && showTabs && <Peekaboo onCatch={() => { say('Caught me!'); secret('peekaboo', say); }} />}
-      {toast && <div class={`toast${toast.err ? ' err' : ''}`} role="status">{toast.text}</div>}
+      {toast && <div class={`toast msg${toast.err ? ' err' : ''}${toast.top ? ' top' : ''}`} role="status">{toast.text}</div>}
     </div>
   );
 }

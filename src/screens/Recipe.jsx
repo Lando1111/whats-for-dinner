@@ -5,21 +5,26 @@ import { loadPlan, planRecipe, addExtra, mondayOf } from '../lib/plan.js';
 import { ShopChecklist } from './ShopChecklist.jsx';
 import { friendly } from '../lib/supabase.js';
 import { go, back } from '../lib/router.js';
+import { useBack } from '../lib/back.js';
+import { useHold } from '../lib/update.js';
+import { rememberWeek } from '../lib/week.js';
 import { Icon } from '../icons.jsx';
 import { PickPhoto } from '../PickPhoto.jsx';
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const SYSTEM_TEXT = { AU: 'Australian measures', US: 'US measures', UK: 'UK measures', metric: 'metric measures' };
 
-export function Recipe({ id, household, canEdit, say, userId }) {
+export function Recipe({ id, household, canEdit, say, userId, startDoubled = false }) {
   const recipes = useRecipes();
   const recipe = recipes?.find((r) => r.id === id);
-  const [doubled, setDoubled] = useState(false);
+  const [doubled, setDoubled] = useState(startDoubled); // opened from a doubled night
   const [original, setOriginal] = useState(false);
   const [showMethod, setShowMethod] = useState(true);
   const [planning, setPlanning] = useState(false);
   const [shopping, setShopping] = useState(false);
   const [uploading, setUploading] = useState(false);
+  useBack(() => setShopping(false), shopping);
+  useHold(uploading);
   const urls = usePhotoUrls([recipe?.photo_path]);
   const checking = useMissingRecipes([id]);
 
@@ -52,7 +57,7 @@ export function Recipe({ id, household, canEdit, say, userId }) {
   };
 
   return (
-    <main class="main no-tabs" style="padding-top:0;padding-left:0;padding-right:0;gap:0">
+    <main class="main no-tabs flush" style="padding-top:0;padding-left:0;padding-right:0;gap:0">
       <div style={`position:relative;height:${photo ? 240 : 120}px;background:var(--duck);flex:none`}>
         {photo && <img src={photo} alt={recipe.title} style="width:100%;height:240px;object-fit:cover;display:block" />}
         <button class="icon-btn float" aria-label="Back" style="left:12px" onClick={() => back('recipes')}><Icon name="back" /></button>
@@ -136,6 +141,7 @@ export function Recipe({ id, household, canEdit, say, userId }) {
 }
 
 function PlanSheet({ recipe, household, doubled, say, onClose }) {
+  useBack(onClose);
   const [plan, setPlan] = useState(null);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(today); d.setDate(today.getDate() + i); return d; });
@@ -151,7 +157,8 @@ function PlanSheet({ recipe, household, doubled, say, onClose }) {
       await addExtra(household.id, isoDate(monday), recipe.id, doubled ? 2 : 1);
       say(`${recipe.title} added to ${weeksAhead ? "next week's" : "this week's"} bake & prep`);
       onClose();
-      go(weeksAhead ? 'week' : 'week');
+      rememberWeek(monday);
+      go('week');
     } catch (e) { say(friendly(e), true); }
   }
 
@@ -175,6 +182,7 @@ function PlanSheet({ recipe, household, doubled, say, onClose }) {
       await planRecipe(household.id, date, recipe, { multiplier: doubled ? 2 : 1, existing: existing?.kind === 'cook' ? existing : null });
       say(`${recipe.title} planned for ${DAY[d.getDay()]} ${d.getDate()}`);
       onClose();
+      rememberWeek(d);
       go('week');
     } catch (e) { say(friendly(e), true); }
   }

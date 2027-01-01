@@ -4,6 +4,7 @@ import { useState } from 'preact/hooks';
 import { loadPhoto, readBoxes, stopReading } from '../lib/ocr.js';
 import { parseSign, suggestNames, knownHeading, validAisle } from '../lib/aisleread.js';
 import { PickPhoto } from '../PickPhoto.jsx';
+import { useBack } from '../lib/back.js';
 import { Icon } from '../icons.jsx';
 
 let nextId = 1;
@@ -18,6 +19,11 @@ export function AisleGuide({ guide, canEdit, onSave, onClose }) {
   const [reading, setReading] = useState(null);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Back is easy to brush by accident, and a scan takes a while to check.
+  const asSaved = (list, n) => JSON.stringify([list.map((r) => [r.heading, r.aisle]), n]);
+  const [first] = useState(() => asSaved(rows, names));
+  useBack(() => { if (asSaved(rows, names) !== first && !window.confirm('Close without saving the aisle guide?')) return false; onClose(); });
 
   async function scan(files) {
     setErr('');

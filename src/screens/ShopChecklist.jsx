@@ -1,37 +1,30 @@
 // "Tick what's missing" list for one or more recipes. Used by Build list (the week) and by a single recipe.
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'preact/hooks';
 import { friendly } from '../lib/supabase.js';
 import { useRecipes } from '../lib/data.js';
-import { convertLine, formatAmount, mergeKey } from '../lib/units.js';
+import { formatAmount } from '../lib/units.js';
+import { addAmounts, checklistLines, itemKey } from '../lib/checklist.js';
+import { readDraft, saveDraft, clearDraft } from '../lib/drafts.js';
+import { useHold } from '../lib/update.js';
 import { fetchItems, fetchSections, cachedItems, cachedSections, save } from '../lib/shopping.js';
 import { memoryFor } from '../lib/sections.js';
 import { useSectionOrder } from '../lib/prefs.js';
 import { placeFor, orderGroups, groupLabel } from '../lib/aisles.js';
+import { useBack } from '../lib/back.js';
 import { Icon } from '../icons.jsx';
 
-// Same unit family can be added up: g with kg, ml with L.
-export function addAmounts(a, b) {
-  if (a.q == null || b.q == null) return { q: a.q ?? b.q, unit: a.unit ?? b.unit };
-  const base = (x) => (x.unit === 'kg' ? { q: x.q * 1000, unit: 'g' } : x.unit === 'l' ? { q: x.q * 1000, unit: 'ml' } : x);
-  const A = base(a); const B = base(b);
-  if (A.unit !== B.unit) return null;
-  const q = A.q + B.q;
-  if (A.unit === 'g' && q >= 1000) return { q: q / 1000, unit: 'kg' };
-  if (A.unit === 'ml' && q >= 1000) return { q: q / 1000, unit: 'l' };
-  return { q, unit: A.unit };
-}
-export const family = (u) => (u === 'kg' ? 'g' : u === 'l' ? 'ml' : u || '');
-
-/** sources: [{ recipe_id, multiplier }] */
-export function ShopChecklist({ sources, household, userId, say, onDone, sticky = true }) {
+/** sources: [{ recipe_id, multiplier }]. draft: a name to keep the ticks under, so leaving doesn't lose them. */
+export function ShopChecklist({ sources, household, userId, say, onDone, draft = null, sticky = true }) {
   const recipes = useRecipes();
   const [onList, setOnList] = useState(() => cachedItems(household.id).filter((i) => !i.archived_at));
   const [sections, setSections] = useState(() => cachedSections(household.id) || {});
-  const [picked, setPicked] = useState({});
+  const [kept] = useState(() => (draft && readDraft(draft, 2)) || {}); // ticks from a day or two ago no longer say what's in the cupboard
+  const [picked, setPicked] = useState(kept.picked || {});
   const [busy, setBusy] = useState(false);
-  const [allOrganic, setAllOrganic] = useState(false);
-  const [organicPick, setOrganicPick] = useState({});
+  const [allOrganic, setAllOrganic] = useState(!!kept.allOrganic);
+  const [organicPick, setOrganicPick] = useState(kept.organicPick || {});
   const [moving, setMoving] = useState(null);
+  useBack(() => setMoving(null), !!moving);
   const aisleOrder = useSectionOrder();
   const guide = household.settings?.aisle_guide || null;
 
@@ -42,26 +35,25 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
 
   const lines = useMemo(() => {
     if (!recipes) return [];
-    const rById = Object.fromEntries(recipes.map((r) => [r.id, r]));
-    const merged = new Map();
-    for (const src of sources) {
-      const r = rById[src.recipe_id];
-      if (!r) continue;
-      for (const ing of r.ingredients) {
-        const amt = convertLine(ing, { system: r.measure_system, prefs: household.settings?.unit_prefs || {}, multiplier: src.multiplier || 1 });
-        const key = mergeKey(ing.name, family(amt.unit));
-        const prev = merged.get(key);
-        const sum = prev ? addAmounts(prev.amt, amt) : amt;
-        if (prev && sum) { prev.amt = sum; prev.recipes.add(r.id); }
-        else merged.set(prev ? `${key}|${merged.size}` : key, { key, name: ing.name, amt, recipes: new Set([r.id]) });
-      }
-    }
-    return [...merged.values()].map((l) => ({ ...l, id: l.key + l.name, section: placeFor(l.name, sections, guide) }));
-  }, [sources, recipes, sections, guide]);
+    return checklistLines({ sources, recipes, onList, prefs: household.settings?.unit_prefs }).map((l) => ({ ...l, section: placeFor(l.name, sections, guide) }));
+  }, [sources, recipes, onList, sections, guide]);
 
   const lineOrganic = (l) => organicPick[l.id] ?? !!memoryFor(l.name, sections)?.organic;
-  const onListKey = new Set(onList.map((i) => mergeKey(i.name, family(i.unit))));
+  const onListKey = new Set(onList.map(itemKey));
   const count = lines.filter((l) => picked[l.id]).length;
+  useHold(count > 0);
+  useLayoutEffect(() => {
+    if (!draft) return;
+    if (allOrganic || Object.values(picked).some(Boolean) || Object.keys(organicPick).length) saveDraft(draft, { picked, organicPick, allOrganic }); else clearDraft(draft);
+  }, [picked, organicPick, allOrganic]);
+
+  // Everything except what the list already has for these recipes. Those can still be ticked one by one.
+  function tickAll() {
+    const need = lines.filter((l) => !l.have);
+    const left = lines.length - need.length;
+    setPicked({ ...picked, ...Object.fromEntries(need.map((l) => [l.id, true])) });
+    if (left) say(need.length ? `${left} already on the list, so left unticked.` : "Everything's already on the list.");
+  }
   const rTitle = (id) => recipes?.find((r) => r.id === id)?.title;
   const multi = new Set(sources.map((s) => s.recipe_id)).size > 1;
 
@@ -77,7 +69,7 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
       const existing = (await latestItems()).filter((i) => !i.archived_at);
       const ops = [];
       for (const l of lines.filter((x) => picked[x.id])) {
-        const match = existing.find((i) => mergeKey(i.name, family(i.unit)) === l.key);
+        const match = existing.find((i) => itemKey(i) === l.key);
         const ids = [...l.recipes];
         const mem = memoryFor(l.name, sections);
         const organic = allOrganic || lineOrganic(l);
@@ -87,12 +79,17 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
         }
         if (match) {
           const sum = addAmounts({ q: match.quantity == null ? null : Number(match.quantity), unit: match.unit }, l.amt) || { q: match.quantity, unit: match.unit };
-          ops.push({ type: 'update', id: match.id, fields: { quantity: sum.q, unit: sum.unit, organic: match.organic || organic, recipe_ids: [...new Set([...(match.recipe_ids || []), ...ids])] } });
+          const fields = { quantity: sum.q, unit: sum.unit, organic: match.organic || organic, recipe_ids: [...new Set([...(match.recipe_ids || []), ...ids])] };
+          ops.push({ type: 'update', id: match.id, fields });
+          Object.assign(match, fields); // a second line for the same item adds to this, not to the old amount
         } else {
-          ops.push({ type: 'add', row: { id: crypto.randomUUID(), household_id: household.id, name: l.name, quantity: l.amt.q, unit: l.amt.unit, category: l.section, organic, buy_note: mem?.buy_note || null, recipe_ids: ids, created_by: userId, created_at: new Date().toISOString(), archived_at: null } });
+          const row = { id: crypto.randomUUID(), household_id: household.id, name: l.name, quantity: l.amt.q, unit: l.amt.unit, category: l.section, organic, buy_note: mem?.buy_note || null, recipe_ids: ids, created_by: userId, created_at: new Date().toISOString(), archived_at: null };
+          ops.push({ type: 'add', row });
+          existing.push({ ...row });
         }
       }
       save(...ops); // kept on the phone straight away; the list shows if anything is still waiting to sync
+      if (draft) clearDraft(draft);
       say(`${count} ${count === 1 ? 'item' : 'items'} added to the shopping list`);
       onDone();
     } catch (e) { say(friendly(e), true); }
@@ -125,7 +122,7 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
       </div>
       <p class="cap" style="margin:0">Or tap the leaf on a single item. The app remembers those, so the shopper sees them every time. In the wrong part of the shop? Tap the item's name to move it.</p>
       <div style="display:flex;gap:8px">
-        <button class="link" style="padding:0" onClick={() => setPicked(Object.fromEntries(lines.map((l) => [l.id, true])))}>Tick all</button>
+        <button class="link" style="padding:0" onClick={tickAll}>Tick all</button>
         <button class="link" onClick={() => setPicked({})}>Clear</button>
       </div>
       {groups.map((g) => (
@@ -134,7 +131,7 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
           <ul class="card shop">
             {g.lines.map((l) => {
               const on = !!picked[l.id];
-              const sub = [multi ? [...l.recipes].map(rTitle).filter(Boolean).join(', ') : '', onListKey.has(l.key) ? 'already on the list' : ''].filter(Boolean).join(' · ');
+              const sub = [multi ? [...l.recipes].map(rTitle).filter(Boolean).join(', ') : '', l.have ? 'already on the list' : onListKey.has(l.key) ? 'some already on the list' : ''].filter(Boolean).join(' · ');
               return (
                 <li>
                   <button class="tickbox" role="checkbox" aria-checked={on ? 'true' : 'false'} aria-label={`Missing ${l.name}`} onClick={() => setPicked({ ...picked, [l.id]: !on })}>{on && <Icon name="check" size={18} stroke={3} />}</button>

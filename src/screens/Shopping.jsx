@@ -11,6 +11,7 @@ import { AisleOrder } from './AisleOrder.jsx';
 import { HouseholdSwitch, HouseholdChip } from './HouseholdSwitch.jsx';
 import { parseIngredient } from '../lib/parse.js';
 import { formatAmount } from '../lib/units.js';
+import { useBack } from '../lib/back.js';
 import { Icon } from '../icons.jsx';
 import { confetti, buzz, motionOn } from '../lib/motion.js';
 import { eggsOn, secretWord } from '../lib/eggs.js';
@@ -44,6 +45,7 @@ export function Shopping({ household, say, userId, memberships }) {
   const [cheer, setCheer] = useState(false); // this person just ticked off the last item
   const [snack, setSnack] = useState(null);
   const [edit, setEdit] = useState(null);
+  useBack(() => setEdit(null), !!edit);
   const [note, setNote] = useState('');
   const [itemText, setItemText] = useState(''); // the item as typed, e.g. '2 L milk'
   const [dragging, setDragging] = useState(null); // { id, section, index, y } while an item is being dragged
@@ -386,7 +388,7 @@ export function Shopping({ household, say, userId, memberships }) {
       )}
 
       {snack && (
-        <div class="toast" role="status" style="display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px">
+        <div class="toast undo" role="status" style="display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10" fill="none" stroke="var(--line)" stroke-width="3" /><circle class="ring" key={snack.at} cx="13" cy="13" r="10" fill="none" stroke="var(--beet)" stroke-width="3" stroke-dasharray="62.8" transform="rotate(-90 13 13)" stroke-linecap="round" /></svg>
           <span style="flex:1">{snack.removed ? <>{snack.item.name} removed</> : <>{cheer ? <strong>{toBuy.some((i) => !pending[i.id]) ? 'All done at Coles! ' : 'All done! '}</strong> : null}{snack.item.name} bought</>}</span>
           <button class="link" onClick={() => undo(snack.item)}>Undo</button>

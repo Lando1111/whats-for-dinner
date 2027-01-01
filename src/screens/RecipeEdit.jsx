@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useRecipes, useMissingRecipes, saveRecipe, deleteRecipe, setRecipePhoto, SEASON_LIST, PROTEINS, MEAL_TYPES, OCCASIONS, EXTRAS_NAME } from '../lib/data.js';
 import { parseIngredients, parseMethod, guessProtein, parseNumber } from '../lib/parse.js';
 import { editQty } from '../lib/units.js';
 import { readSharedText } from '../lib/sharetext.js';
 import { supabase, friendly } from '../lib/supabase.js';
 import { go, back } from '../lib/router.js';
+import { draftName, readDraft, saveDraft, clearDraft } from '../lib/drafts.js';
+import { useHold } from '../lib/update.js';
 import { Icon } from '../icons.jsx';
 import { PhotoImport } from './PhotoImport.jsx';
 import { PickPhoto } from '../PickPhoto.jsx';
@@ -28,7 +30,7 @@ function siteSystem(site = '', text = '') {
   return 'metric';
 }
 
-export function RecipeEdit({ id, household, say }) {
+export function RecipeEdit({ id, household, say, userId }) {
   const recipes = useRecipes();
   const found = id && id !== 'new' ? recipes?.find((r) => r.id === id) : null;
   const kept = useRef(null); // a refresh must never close the form while someone is typing in it
@@ -37,11 +39,27 @@ export function RecipeEdit({ id, household, say }) {
   const checking = useMissingRecipes(id === 'new' || existing ? [] : [id]);
   if (id !== 'new' && !existing && (recipes === null || checking)) return <main class="main no-tabs"><p class="cap">Loading…</p></main>;
   if (id !== 'new' && !existing) return <main class="main no-tabs"><p>That recipe isn't here any more.</p></main>;
-  return <Form key={id} existing={existing} household={household} say={say} />;
+  return <Form key={id} existing={existing} household={household} say={say} userId={userId} />;
 }
 
-function Form({ existing, household, say }) {
-  const [r, setR] = useState(() => ({
+// Something shared from another app, waiting to be read into a new recipe.
+const sharedWaiting = () => { try { return !!(sessionStorage.getItem('wfd-share') || sessionStorage.getItem('wfd-share-text')); } catch { return false; } };
+
+// Where this form's unfinished recipe is kept, and the one left there last time. A shared recipe never
+// replaces a half-typed one: it gets a place of its own.
+function openDraft(userId, household, existing) {
+  const name = (what) => draftName(userId, household.id, `recipe:${what}`);
+  if (existing) return { name: name(existing.id), found: readDraft(name(existing.id)) };
+  const typed = readDraft(name('new'));
+  if (sharedWaiting()) return { name: name(typed ? 'shared' : 'new'), found: null };
+  const shared = !typed && readDraft(name('shared'));
+  return shared ? { name: name('shared'), found: shared } : { name: name('new'), found: typed };
+}
+
+function Form({ existing, household, say, userId }) {
+  useHold(); // an app update waits until this is closed
+  const [{ name: draft, found }] = useState(() => openDraft(userId, household, existing));
+  const [blank] = useState(() => ({ r: {
     title: existing?.title || '',
     servings: existing?.servings || 4,
     measure_system: existing?.measure_system || 'AU',
@@ -52,15 +70,51 @@ function Form({ existing, household, say }) {
     makes_leftovers: existing?.makes_leftovers || false,
     source_note: existing?.source_note || '',
     source_url: existing?.source_url || ''
-  }));
-  const [lines, setLines] = useState(() => existing?.ingredients?.length
+  },
+  lines: existing?.ingredients?.length
     ? existing.ingredients.map((i) => ({ ...i, quantity: qtyText(i.quantity), unit: i.unit || '', note: i.note || '', ok: true }))
-    : [blankLine()]);
-  const [method, setMethod] = useState((existing?.method || []).join('\n'));
-  const [paste, setPaste] = useState(null);
+    : [blankLine()],
+  method: (existing?.method || []).join('\n'),
+  paste: null }));
+  const from = found || blank;
+  const [r, setR] = useState(from.r);
+  const [lines, setLines] = useState(from.lines);
+  const [method, setMethod] = useState(from.method);
+  const [paste, setPaste] = useState(from.paste);
   const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [recipeId] = useState(() => existing?.id || crypto.randomUUID()); // kept for every try at saving
+  const [recipeId, setRecipeId] = useState(() => existing?.id || found?.id || crypto.randomUUID()); // kept for every try at saving
+  const [restored, setRestored] = useState(found ? 'kept' : null); // 'kept' = showing last time's draft, or the draft just cleared
+
+  // Keep what's been typed on this phone until it's saved.
+  const typed = (d) => JSON.stringify([d.r, d.lines.filter((l) => l.name || l.quantity || l.unit), d.method, d.paste || null]);
+  const dirty = !!photo || typed({ r, lines, method, paste }) !== typed(blank);
+  const unsaved = useRef(false);
+  const finished = useRef(false);
+  const since = useRef(found ? found.since : existing?.updated_at || null); // the version the typing started from
+  useLayoutEffect(() => {
+    if (finished.current) return;
+    unsaved.current = dirty;
+    if (dirty) saveDraft(draft, { r, lines, method, paste, id: recipeId, since: since.current, photo: !!photo }); else clearDraft(draft);
+  }, [r, lines, method, paste, photo, recipeId]);
+  const hadPhoto = useRef(false);
+  hadPhoto.current = !!photo;
+  useEffect(() => () => { if (unsaved.current && !finished.current) say(`Not saved yet. What you typed is kept for next time${hadPhoto.current ? ', but not the photo' : ''}.`); }, []);
+  function done() { finished.current = true; clearDraft(draft); }
+
+  function show(d) { setR(d.r); setLines(d.lines); setMethod(d.method); setPaste(d.paste); }
+  function startAgain() {
+    setRestored({ r, lines, method, paste, id: recipeId, since: since.current });
+    show(blank);
+    since.current = existing?.updated_at || null;
+    if (!existing) setRecipeId(crypto.randomUUID());
+  }
+  function undoStartAgain() {
+    show(restored);
+    since.current = restored.since;
+    setRecipeId(restored.id);
+    setRestored('kept');
+  }
   const [link, setLink] = useState('');
   const [importing, setImporting] = useState(false);
   const [pageFiles, setPageFiles] = useState(null);
@@ -252,8 +306,9 @@ function Form({ existing, household, say }) {
       const id = await saveRecipe({ ...r, id: recipeId, method: parseMethod(method) }, lines, household.id, !existing);
       if (photo) {
         try { await setRecipePhoto({ id, photo_path: existing?.photo_path || null }, photo, household.id); }
-        catch { say("The recipe is saved, but the photo isn't. Tap Save recipe to try again.", true); setBusy(false); return; }
+        catch { clearDraft(draft); unsaved.current = false; say("The recipe is saved, but the photo isn't. Tap Save recipe to try again.", true); setBusy(false); return; }
       }
+      done();
       say('Recipe saved');
       go(`recipe/${id}`);
     } catch (err) { say(friendly(err), true); }
@@ -262,7 +317,7 @@ function Form({ existing, household, say }) {
 
   async function remove() {
     if (!window.confirm(`Delete ${existing.title}? This can't be undone.`)) return;
-    try { await deleteRecipe(existing); say('Recipe deleted'); go('recipes'); } catch (err) { say(friendly(err), true); }
+    try { await deleteRecipe(existing); done(); say('Recipe deleted'); go('recipes'); } catch (err) { say(friendly(err), true); }
   }
 
   return (
@@ -272,6 +327,12 @@ function Form({ existing, household, say }) {
         <h1 class="title">{existing ? 'Edit recipe' : 'New recipe'}</h1>
       </header>
 
+      {restored && (restored === 'kept' || !dirty) && (
+        <div class="card" role="status" style="padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;background:var(--butter)">
+          <span style="flex:1;min-width:180px">{restored !== 'kept' ? 'Cleared.' : `${existing ? "Here are the changes you hadn't saved" : "Here's the recipe you hadn't finished"}.${found.photo ? ' Add the photo again.' : ''}${existing && since.current !== existing.updated_at ? ' The recipe has been changed since, and saving replaces that.' : ''}`}</span>
+          <button type="button" class="link" onClick={restored === 'kept' ? startAgain : undoStartAgain}>{restored === 'kept' ? (existing ? 'Discard changes' : 'Start again') : 'Undo'}</button>
+        </div>
+      )}
       {!existing && (
         <form onSubmit={(e) => { e.preventDefault(); if (link.trim()) importLink(link.trim()); }} class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
           <label class="lbl" for="link" style="margin:0">Import from a website</label>

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { friendly } from '../lib/supabase.js';
 import { useRecipes } from '../lib/data.js';
 import { convertLine, formatAmount, mergeKey } from '../lib/units.js';
-import { fetchItems, fetchSections, run } from '../lib/shopping.js';
+import { fetchItems, fetchSections, cachedItems, cachedSections, save } from '../lib/shopping.js';
 import { memoryFor } from '../lib/sections.js';
 import { useSectionOrder } from '../lib/prefs.js';
 import { placeFor, orderGroups, groupLabel } from '../lib/aisles.js';
@@ -25,8 +25,8 @@ export const family = (u) => (u === 'kg' ? 'g' : u === 'l' ? 'ml' : u || '');
 /** sources: [{ recipe_id, multiplier }] */
 export function ShopChecklist({ sources, household, userId, say, onDone, sticky = true }) {
   const recipes = useRecipes();
-  const [onList, setOnList] = useState([]);
-  const [sections, setSections] = useState({});
+  const [onList, setOnList] = useState(() => cachedItems(household.id).filter((i) => !i.archived_at));
+  const [sections, setSections] = useState(() => cachedSections(household.id) || {});
   const [picked, setPicked] = useState({});
   const [busy, setBusy] = useState(false);
   const [allOrganic, setAllOrganic] = useState(false);
@@ -36,8 +36,8 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
   const guide = household.settings?.aisle_guide || null;
 
   useEffect(() => {
-    fetchItems().then((it) => setOnList(it.filter((i) => !i.archived_at))).catch(() => {});
-    fetchSections().then(setSections).catch(() => {});
+    fetchItems(household.id).then((it) => setOnList(it.filter((i) => !i.archived_at))).catch(() => {});
+    fetchSections(household.id).then(setSections).catch(() => {});
   }, []);
 
   const lines = useMemo(() => {
@@ -65,10 +65,17 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
   const rTitle = (id) => recipes?.find((r) => r.id === id)?.title;
   const multi = new Set(sources.map((s) => s.recipe_id)).size > 1;
 
+  // The list as it is now, or the saved copy if the signal is too weak to answer quickly.
+  const latestItems = () => Promise.race([
+    fetchItems(household.id),
+    new Promise((_, no) => setTimeout(no, navigator.onLine ? 8000 : 0))
+  ]).catch(() => cachedItems(household.id));
+
   async function addToList() {
     setBusy(true);
     try {
-      const existing = await fetchItems().then((it) => it.filter((i) => !i.archived_at)).catch(() => onList);
+      const existing = (await latestItems()).filter((i) => !i.archived_at);
+      const ops = [];
       for (const l of lines.filter((x) => picked[x.id])) {
         const match = existing.find((i) => mergeKey(i.name, family(i.unit)) === l.key);
         const ids = [...l.recipes];
@@ -76,15 +83,16 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
         const organic = allOrganic || lineOrganic(l);
         const explicit = organicPick[l.id];
         if (explicit !== undefined && explicit !== !!mem?.organic) {
-          await run({ type: 'memory', household_id: household.id, name: l.name.toLowerCase().trim(), section: l.section, organic: explicit, buy_note: mem?.buy_note ?? null });
+          ops.push({ type: 'memory', household_id: household.id, name: l.name.toLowerCase().trim(), section: l.section, organic: explicit, buy_note: mem?.buy_note ?? null });
         }
         if (match) {
           const sum = addAmounts({ q: match.quantity == null ? null : Number(match.quantity), unit: match.unit }, l.amt) || { q: match.quantity, unit: match.unit };
-          await run({ type: 'update', id: match.id, fields: { quantity: sum.q, unit: sum.unit, organic: match.organic || organic, recipe_ids: [...new Set([...(match.recipe_ids || []), ...ids])] } });
+          ops.push({ type: 'update', id: match.id, fields: { quantity: sum.q, unit: sum.unit, organic: match.organic || organic, recipe_ids: [...new Set([...(match.recipe_ids || []), ...ids])] } });
         } else {
-          await run({ type: 'add', row: { id: crypto.randomUUID(), household_id: household.id, name: l.name, quantity: l.amt.q, unit: l.amt.unit, category: l.section, organic, buy_note: mem?.buy_note || null, recipe_ids: ids, created_by: userId } });
+          ops.push({ type: 'add', row: { id: crypto.randomUUID(), household_id: household.id, name: l.name, quantity: l.amt.q, unit: l.amt.unit, category: l.section, organic, buy_note: mem?.buy_note || null, recipe_ids: ids, created_by: userId, created_at: new Date().toISOString(), archived_at: null } });
         }
       }
+      save(...ops); // kept on the phone straight away; the list shows if anything is still waiting to sync
       say(`${count} ${count === 1 ? 'item' : 'items'} added to the shopping list`);
       onDone();
     } catch (e) { say(friendly(e), true); }
@@ -92,16 +100,14 @@ export function ShopChecklist({ sources, household, userId, say, onDone, sticky 
   }
 
   // Move an item to another part of the shop and remember it for the household.
-  async function moveTo(l, section) {
+  function moveTo(l, section) {
     setMoving(null);
     if (section === l.section) return;
     const name = l.name.toLowerCase().trim();
     const mem = memoryFor(l.name, sections);
     setSections((s) => ({ ...s, [name]: { section, organic: !!mem?.organic, buy_note: mem?.buy_note ?? null } }));
-    try {
-      await run({ type: 'memory', household_id: household.id, name, section, organic: !!mem?.organic, buy_note: mem?.buy_note ?? null });
-      say(`${l.name} moved to ${groupLabel(section, guide)}. Remembered for next time.`);
-    } catch (err) { say(friendly(err), true); }
+    save({ type: 'memory', household_id: household.id, name, section, organic: !!mem?.organic, buy_note: mem?.buy_note ?? null });
+    say(`${l.name} moved to ${groupLabel(section, guide)}. Remembered for next time.`);
   }
 
   if (!recipes) return <p class="cap">Loading…</p>;

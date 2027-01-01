@@ -1,11 +1,23 @@
 // Week plan: reading and writing nights, leftovers, and the random picker.
 import { supabase } from './supabase.js';
+import { read, write, COPIES } from './saved.js';
 import { isoDate, fromIso, inSeason, seasonNow, isDinner, DEFAULT_WEEKEND } from './data.js';
 
-export async function loadPlan(fromIso, toIso) {
-  const { data, error } = await supabase.from('meal_plan').select('*').gte('date', fromIso).lte('date', toIso).order('date');
+export async function loadPlan(householdId, fromIso, toIso) {
+  const { data, error } = await supabase.from('meal_plan').select('*').eq('household_id', householdId).gte('date', fromIso).lte('date', toIso).order('date');
   if (error) throw error;
   return data;
+}
+
+// Weeks as last seen on this phone (the last few opened), for looking at without reception.
+export function savedWeek(householdId, monday) {
+  const c = read(COPIES.weeks);
+  return (c?.household_id === householdId && c.weeks.find((w) => w.monday === monday)) || null;
+}
+export function saveWeek(householdId, monday, plan, extras) {
+  const c = read(COPIES.weeks);
+  const others = c?.household_id === householdId ? c.weeks.filter((w) => w.monday !== monday) : [];
+  write(COPIES.weeks, { household_id: householdId, weeks: [...others, { monday, plan, extras }].slice(-6) });
 }
 
 export async function upsertNight(householdId, date, fields) {
@@ -157,8 +169,8 @@ export function weekDatesFrom(start) {
 }
 
 // ---------- extras: non-dinner recipes for the week (baking, overnight oats…) ----------
-export async function loadExtras(weekStartIso) {
-  const { data, error } = await supabase.from('week_extras').select('*').eq('week_start', weekStartIso).order('created_at');
+export async function loadExtras(householdId, weekStartIso) {
+  const { data, error } = await supabase.from('week_extras').select('*').eq('household_id', householdId).eq('week_start', weekStartIso).order('created_at');
   if (error) throw error;
   return data;
 }

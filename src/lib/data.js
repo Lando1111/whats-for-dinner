@@ -2,40 +2,78 @@
 import { useEffect, useState } from 'preact/hooks';
 import { supabase } from './supabase.js';
 import { parseNumber } from './parse.js';
+import { read, write, COPIES } from './saved.js';
+import { onWake } from './wake.js';
 
 // ---------- recipes store (module-level cache + subscribers) ----------
 let recipes = null;
+let householdId = null;
 let loading = null;
+let loadNo = 0;
 const subs = new Set();
 const emit = () => subs.forEach((fn) => fn(recipes));
 
-export async function refreshRecipes() {
-  loading = supabase
-    .from('recipes')
-    .select('*, ingredients(id, position, quantity, unit, name, note, garnish)')
-    .order('title')
-    .then(({ data, error }) => {
-      loading = null;
-      if (error) throw error;
-      recipes = data.map((r) => ({ ...r, ingredients: (r.ingredients || []).sort((a, b) => a.position - b.position) }));
+// Open a household's recipes: the copy saved on this phone first, then the latest.
+export function openRecipes(id) {
+  if (id === householdId) return;
+  householdId = id;
+  const saved = read(COPIES.recipes);
+  recipes = saved?.household_id === id ? saved.rows : null;
+  emit();
+  refreshRecipes().catch(() => {});
+}
+
+export function refreshRecipes() {
+  const no = ++loadNo;
+  const id = householdId;
+  const run = (async () => {
+    const { data, error } = await supabase
+      .from('recipes')
+      .select('*, ingredients(id, position, quantity, unit, name, note, garnish)')
+      .eq('household_id', id)
+      .order('title');
+    if (error) throw error;
+    if (no !== loadNo) return loading || recipes; // a later refresh has taken over
+    const rows = data.map((r) => ({ ...r, ingredients: (r.ingredients || []).sort((a, b) => a.position - b.position) }));
+    if (JSON.stringify(rows) !== JSON.stringify(recipes)) {
+      recipes = rows;
+      write(COPIES.recipes, { household_id: id, rows });
       emit();
-      return recipes;
-    });
-  return loading;
+    }
+    return recipes;
+  })().finally(() => { if (loading === run) loading = null; });
+  loading = run;
+  return run;
 }
 
 export function useRecipes() {
   const [list, setList] = useState(recipes);
   useEffect(() => {
     subs.add(setList);
-    if (!recipes && !loading) refreshRecipes().catch(() => {});
+    setList(recipes);
+    if (!recipes && !loading && householdId) refreshRecipes().catch(() => {});
     return () => subs.delete(setList);
   }, []);
   return list;
 }
 
 export const recipeById = (id) => (recipes || []).find((r) => r.id === id) || null;
-export function clearRecipeCache() { recipes = null; }
+export function closeRecipes() { recipes = null; householdId = null; loading = null; loadNo++; }
+
+// The plan can name a recipe this phone hasn't got yet (added on the other phone). Fetch the recipes
+// again when that happens. True while checking.
+export function useMissingRecipes(ids) {
+  const missing = recipes ? [...new Set(ids.filter((id) => id && !recipeById(id)))].sort().join('|') : '';
+  const [checked, setChecked] = useState('');
+  useEffect(() => {
+    if (!missing) return;
+    let live = true;
+    const done = () => { if (live) setChecked(missing); };
+    refreshRecipes().then(done, done);
+    return () => { live = false; };
+  }, [missing]);
+  return !!missing && checked !== missing;
+}
 
 // The ingredient rows to save: main ingredients first, then the garnish & toppings.
 export function ingredientRows(lines) {
@@ -130,8 +168,10 @@ export function usePhotoUrls(paths) {
   useEffect(() => {
     if (!key) return;
     let live = true;
-    photoUrls(key.split('|')).then((u) => live && setUrls(u)).catch(() => {});
-    return () => { live = false; };
+    const get = () => photoUrls(key.split('|')).then((u) => live && setUrls(u)).catch(() => {});
+    get();
+    const stop = onWake(get);
+    return () => { live = false; stop(); };
   }, [key]);
   return urls;
 }

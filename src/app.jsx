@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 import { eggsOn } from './lib/eggs.js';
 import { secret } from './lib/trophies.js';
 import { Peekaboo } from './Eggs.jsx';
-import { supabase, friendly } from './lib/supabase.js';
+import { supabase, friendly, savedSession, renewNow } from './lib/supabase.js';
 import { useRoute, go } from './lib/router.js';
 import { Icon } from './icons.jsx';
 import { SignIn } from './screens/SignIn.jsx';
@@ -13,10 +13,13 @@ import { Recipe } from './screens/Recipe.jsx';
 import { RecipeEdit } from './screens/RecipeEdit.jsx';
 import { Shopping } from './screens/Shopping.jsx';
 import { Build } from './screens/Build.jsx';
-import { clearRecipeCache } from './lib/data.js';
+import { openRecipes, closeRecipes, refreshRecipes } from './lib/data.js';
+import { flush } from './lib/shopping.js';
+import { onWake, wake, retrySoon } from './lib/wake.js';
+import { forget, COPIES } from './lib/saved.js';
 import { Settings } from './screens/Settings.jsx';
 import { Household } from './screens/Household.jsx';
-import { loadMemberships, joinHousehold } from './lib/households.js';
+import { loadMemberships, savedMemberships, joinHousehold } from './lib/households.js';
 
 const INVITE_KEY = 'wfd-invite';
 const readInvite = () => { try { return localStorage.getItem(INVITE_KEY); } catch { return null; } };
@@ -31,9 +34,9 @@ const TABS = [
 
 export function App() {
   const route = useRoute();
-  const [session, setSession] = useState(undefined);
-  const [member, setMember] = useState(undefined); // undefined = loading, null = not in a household
-  const [memberships, setMemberships] = useState([]);
+  const [session, setSession] = useState(() => savedSession() || undefined);
+  const [{ list: memberships, open: member }, setHome] = useState({ list: [], open: undefined }); // open: undefined = loading, null = not in a household
+  const [stuck, setStuck] = useState(false); // couldn't load the household, and there's no saved copy
   const [toast, setToast] = useState(null);
   const [peek] = useState(() => eggsOn() && Math.random() < 1 / 40); // now and then the pizza peeks out
   const [peekReady, setPeekReady] = useState(false);
@@ -51,32 +54,60 @@ export function App() {
   }, [route.name, route.param]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    // Without reception an old sign-in can't be renewed, and Supabase then reports no session. That isn't
+    // a sign-out: keep using the one saved on the phone. Only a real sign-out removes it.
+    const settle = (s) => setSession(s || savedSession());
+    supabase.auth.getSession().then(({ data }) => settle(data.session), () => settle(null));
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      settle(s);
+      if (event === 'TOKEN_REFRESHED') wake();
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
   const userId = session?.user?.id;
   const loadMember = useCallback(async () => {
-    if (!userId) { setMember(undefined); return; }
+    if (!userId) { closeRecipes(); setHome({ list: [], open: undefined }); return; }
+    const show = (next) => {
+      if (next.open) openRecipes(next.open.household_id); else closeRecipes();
+      setHome((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+    };
+    const saved = savedMemberships(userId);
+    if (saved?.open) show(saved);
     try {
-      const { list, open } = await loadMemberships(userId);
-      setMemberships(list);
-      setMember(open);
-    } catch (error) { say(friendly(error), true); }
-  }, [userId, say]);
+      show(await loadMemberships(userId));
+      setStuck(false);
+    } catch { if (!saved?.open) setStuck(true); retrySoon(); }
+  }, [userId]);
 
   useEffect(() => { loadMember(); }, [loadMember]);
 
+  // Back at the front, or back in reception: send what's waiting and get the latest.
+  useEffect(() => {
+    if (!userId) return;
+    flush();
+    return onWake(() => {
+      if (navigator.onLine) renewNow();
+      flush();
+      loadMember();
+      refreshRecipes().catch(() => {});
+    });
+  }, [userId, loadMember]);
+
   let screen;
   if (session === undefined || (session && member === undefined)) {
-    screen = <div class="main no-tabs"><p class="cap" style="margin:auto">Loading…</p></div>;
+    screen = <div class="main no-tabs">{stuck ? (
+      <div style="margin:auto;display:flex;flex-direction:column;gap:12px;align-items:center;text-align:center">
+        <p style="margin:0">Can't connect, and there's no saved copy on this phone yet.</p>
+        <button class="btn" onClick={() => { setStuck(false); renewNow(); loadMember(); }}>Try again</button>
+      </div>
+    ) : <p class="cap" style="margin:auto">Loading…</p>}</div>;
   } else if (!session) {
     screen = <SignIn say={say} invited={!!readInvite()} />;
   } else if (member === null) {
     screen = <Onboarding say={say} invite={readInvite()} onDone={() => { clearInvite(); loadMember(); go('week'); }} onDropInvite={() => { clearInvite(); loadMember(); }} />;
   } else {
-    const props = { member, household: member.households, reload: loadMember, say, userId, memberships };
+    const props = { key: member.household_id, member, household: member.households, reload: loadMember, say, userId, memberships };
     const canEdit = member.role !== 'shopping';
     const name = route.name === 'join' ? 'week' : route.name;
     if (route.name === 'join') { clearInvite(); }
@@ -94,7 +125,7 @@ export function App() {
   const showTabs = session && member && !['recipe', 'build'].includes(route.name);
   useEffect(() => { if (peek && showTabs && !peekReady) { const t = setTimeout(() => setPeekReady(true), 1500); return () => clearTimeout(t); } }, [peek, showTabs]);
   const current = route.name === 'household' ? 'settings' : route.name;
-  useEffect(() => { if (!session) clearRecipeCache(); }, [session]);
+  useEffect(() => { if (session === null) forget(...Object.values(COPIES)); }, [session]); // signed out: changes not yet sent are kept
   return (
     <div class="app">
       {screen}

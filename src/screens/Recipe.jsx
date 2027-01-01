@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { useRecipes, usePhotoUrls, setRecipePhoto, seasonsText, PROTEIN_LABEL, MEAL_TYPE_LABEL, OCCASION_LABEL, isDinner, EXTRAS_NAME, isoDate } from '../lib/data.js';
+import { useRecipes, useMissingRecipes, usePhotoUrls, setRecipePhoto, seasonsText, PROTEIN_LABEL, MEAL_TYPE_LABEL, OCCASION_LABEL, isDinner, EXTRAS_NAME, isoDate } from '../lib/data.js';
 import { convertLine, formatAmount, formatOriginal, fahrenheitToCelsius } from '../lib/units.js';
 import { loadPlan, planRecipe, addExtra, mondayOf } from '../lib/plan.js';
 import { ShopChecklist } from './ShopChecklist.jsx';
@@ -21,9 +21,10 @@ export function Recipe({ id, household, canEdit, say, userId }) {
   const [shopping, setShopping] = useState(false);
   const [uploading, setUploading] = useState(false);
   const urls = usePhotoUrls([recipe?.photo_path]);
+  const checking = useMissingRecipes([id]);
 
-  if (recipes === null) return <main class="main no-tabs"><p class="cap">Loading…</p></main>;
-  if (!recipe) return <main class="main no-tabs"><p>That recipe isn't here any more.</p><a class="btn" href="#/recipes">Back to recipes</a></main>;
+  if (recipes === null || checking) return <main class="main no-tabs"><p class="cap">Loading…</p></main>;
+  if (!recipe) return <main class="main no-tabs"><p>That recipe isn't here. It may have been removed, or it needs reception to load.</p><a class="btn" href="#/recipes">Back to recipes</a></main>;
 
   const mult = doubled ? 2 : 1;
   const prefs = household.settings?.unit_prefs || {};
@@ -142,7 +143,7 @@ function PlanSheet({ recipe, household, doubled, say, onClose }) {
   const recipes = useRecipes() || [];
   const nameOf = (rid) => recipes.find((r) => r.id === rid)?.title || 'a recipe';
 
-  useEffect(() => { loadPlan(from, to).then(setPlan).catch((e) => say(friendly(e), true)); }, [from, to]);
+  useEffect(() => { loadPlan(household.id, from, to).then(setPlan).catch((e) => say(friendly(e), true)); }, [from, to]);
 
   async function addAsExtra(weeksAhead) {
     const monday = mondayOf(); monday.setDate(monday.getDate() + weeksAhead * 7);

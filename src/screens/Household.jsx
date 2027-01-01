@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { supabase, friendly, APP_URL } from '../lib/supabase.js';
 import { Icon } from '../icons.jsx';
-import { clearCache } from '../lib/shopping.js';
-import { clearRecipeCache } from '../lib/data.js';
+import { sendChangesFirst, reopen } from '../lib/households.js';
 
 const ROLE_TEXT = { owner: 'Owner · can manage people', full: 'Full access', shopping: 'Shopping only' };
 const AV_BG = ['var(--apricot)', 'var(--sage)', 'var(--duck)', 'var(--butter)'];
@@ -61,13 +60,11 @@ export function Household({ member, household, reload, say, userId }) {
   }
 
   async function leave() {
+    try { await sendChangesFirst(); } catch (e) { return say(friendly(e), true); }
     const { error } = await supabase.from('household_members').delete().eq('household_id', household.id).eq('user_id', userId);
     if (error) return say(friendly(error), true);
     // Start fresh in whichever household is left (or set-up if none).
-    clearCache();
-    clearRecipeCache();
-    location.hash = '#/week';
-    location.reload();
+    reopen();
   }
 
   return (

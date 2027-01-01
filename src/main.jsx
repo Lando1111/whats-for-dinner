@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { App } from './app.jsx';
 import { applyTheme, getTheme } from './lib/theme.js';
 import { applyMotion } from './lib/motion.js';
+import { watchForWake } from './lib/wake.js';
 import './styles.css';
 import { registerSW } from 'virtual:pwa-register';
 import { looksLikeRecipeText, sharedLink } from './lib/sharetext.js';
@@ -20,6 +21,7 @@ registerSW({
 
 applyTheme(getTheme());
 applyMotion();
+watchForWake();
 
 // Opened from Android's Share menu: ?url=…&text=… → a new recipe from the shared recipe text
 // (selected on the page), or else from the link.

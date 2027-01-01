@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { supabase, friendly } from '../lib/supabase.js';
-import { useRecipes, usePhotoUrls, isoDate, fromIso, EXTRAS_NAME } from '../lib/data.js';
-import { loadPlan, addNight, leftoversBlocked, planRecipe, clearNight, updateNight, upsertNight, setLeftoverNights, pickRecipe, planFill, weekDatesFrom, loadExtras, addExtra, updateExtra, removeExtra, moveNight } from '../lib/plan.js';
+import { useRecipes, useMissingRecipes, usePhotoUrls, isoDate, fromIso, EXTRAS_NAME } from '../lib/data.js';
+import { loadPlan, addNight, leftoversBlocked, planRecipe, clearNight, updateNight, upsertNight, setLeftoverNights, pickRecipe, planFill, weekDatesFrom, savedWeek, saveWeek, loadExtras, addExtra, updateExtra, removeExtra, moveNight } from '../lib/plan.js';
+import { onWake, retrySoon } from '../lib/wake.js';
 import { checkMove, dayName } from '../lib/movenight.js';
 import { Recipes } from './Recipes.jsx';
 import { Icon } from '../icons.jsx';
@@ -37,6 +38,7 @@ export function Week({ household, member, say, memberships, userId }) {
   const [plan, setPlan] = useState([]);
   const [ahead, setAhead] = useState([]); // the six nights after this week, for choosing leftovers nights
   const [loaded, setLoaded] = useState(null); // Monday of the week `plan` holds
+  const [copied, setCopied] = useState(null); // Monday of the saved copy on screen, until the latest arrives
   const [failed, setFailed] = useState(false);
   const loadNo = useRef(0);
   const [recent, setRecent] = useState([]);
@@ -60,7 +62,7 @@ export function Week({ household, member, say, memberships, userId }) {
   const fetchWeek = async () => {
     const from = new Date(start); from.setDate(from.getDate() - repeatWeeks * 7);
     const to = fromIso(dates[6]); to.setDate(to.getDate() + 6);
-    const rows = await loadPlan(isoDate(from), isoDate(to));
+    const rows = await loadPlan(household.id, isoDate(from), isoDate(to));
     return {
       plan: rows.filter((r) => r.date >= dates[0] && r.date <= dates[6]),
       ahead: rows.filter((r) => r.date > dates[6]),
@@ -70,23 +72,35 @@ export function Week({ household, member, say, memberships, userId }) {
   const load = useCallback(async () => {
     const no = ++loadNo.current;
     try {
-      const [week, ex] = await Promise.all([fetchWeek(), loadExtras(dates[0])]);
+      const [week, ex] = await Promise.all([fetchWeek(), loadExtras(household.id, dates[0])]);
       if (no !== loadNo.current) return; // a later load (or another week) has taken over
       setPlan(week.plan); setAhead(week.ahead); setRecent(week.recent); setExtras(ex);
       setLoaded(dates[0]); setFailed(false);
-    } catch (e) { if (no === loadNo.current) { setFailed(true); say(friendly(e), true); } }
-  }, [dates[0], repeatWeeks]);
+      saveWeek(household.id, dates[0], week.plan, ex);
+    } catch { if (no === loadNo.current) { setFailed(true); retrySoon(); } }
+  }, [dates[0], repeatWeeks, household.id]);
   // Until this week has loaded, its nights aren't known to be empty: show that, and don't let anything be planned.
   const ready = loaded === dates[0];
 
-  useEffect(() => { setFailed(false); load(); }, [load]);
+  const shown = ready || copied === dates[0];
+
+  useEffect(() => {
+    setFailed(false);
+    const saved = savedWeek(household.id, dates[0]);
+    if (saved && !ready) { setPlan(saved.plan); setExtras(saved.extras); setAhead([]); setRecent([]); setLoaded(null); setCopied(dates[0]); }
+    // On a weak signal the answer can take a while: say what's on screen meanwhile.
+    const slow = setTimeout(() => { if (saved && !ready) setFailed(true); }, 5000);
+    load().then(() => clearTimeout(slow));
+    const stop = onWake(load);
+    return () => { clearTimeout(slow); stop(); };
+  }, [load]);
 
   // Live updates from the other phone.
   useEffect(() => {
     const ch = supabase.channel(`plan-${household.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'meal_plan', filter: `household_id=eq.${household.id}` }, () => load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'week_extras', filter: `household_id=eq.${household.id}` }, () => load())
-      .subscribe();
+      .subscribe((status) => { if (status === 'SUBSCRIBED') load(); }); // also after a reconnect: anything missed meanwhile
     return () => { supabase.removeChannel(ch); };
   }, [household.id, load]);
 
@@ -109,7 +123,7 @@ export function Week({ household, member, say, memberships, userId }) {
     } catch (e) { say(friendly(e), true); return false; }
   }
   function pressStart(e, iso) {
-    if (!canEdit || !byDate[iso] || iso < todayIso || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!canEdit || !ready || !byDate[iso] || iso < todayIso || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const p = { from: iso, x: e.clientX, y: e.clientY, active: false };
     const noScroll = (ev) => { if (p.active) ev.preventDefault(); };
     const onMove = (ev) => {
@@ -140,6 +154,8 @@ export function Week({ household, member, say, memberships, userId }) {
     return checkMove(plan, moving.from, iso, todayIso).ok ? ' drop-ok' : ' drop-no';
   };
   const rById = useMemo(() => Object.fromEntries((recipes || []).map((r) => [r.id, r])), [recipes]);
+  const checking = useMissingRecipes([...plan, ...extras].map((p) => p.recipe_id));
+  const noRecipe = (id) => (!recipes || checking ? 'Loading…' : id ? "Recipe hasn't loaded" : 'Recipe removed');
   const urls = usePhotoUrls([...plan, ...extras].map((p) => rById[p.recipe_id]?.photo_path));
   // Trophies: worked out from the plan when the Week screen opens and after Fill the week.
   const trophies = useCallback(async () => {
@@ -251,7 +267,7 @@ export function Week({ household, member, say, memberships, userId }) {
 
       {failed && !ready && (
         <div class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px">
-          <span style="flex:1">Couldn't load this week.</span>
+          <span style="flex:1">{shown ? "Can't connect right now. This is the week as last seen on this phone; you can change it when you're back online." : "Couldn't load this week."}</span>
           <button class="btn outline sm" onClick={() => { setFailed(false); load(); }}>Try again</button>
         </div>
       )}
@@ -263,7 +279,7 @@ export function Week({ household, member, say, memberships, userId }) {
           const past = iso < todayIso;
           const kind = !p ? 'empty' : p.kind === 'leftovers' ? 'left' : p.kind;
           const src = p?.leftovers_from_id && plan.find((x) => x.id === p.leftovers_from_id);
-          const title = !ready ? (failed ? "Couldn't load" : 'Loading…') : !p ? 'Nothing planned' : p.kind === 'out' ? 'Out for dinner' : p.kind === 'leftovers' ? `Leftovers: ${r?.title || 'meal'}` : r?.title || 'Recipe removed';
+          const title = !shown ? (failed ? "Couldn't load" : 'Loading…') : !p ? 'Nothing planned' : p.kind === 'out' ? 'Out for dinner' : p.kind === 'leftovers' ? `Leftovers: ${r?.title || 'meal'}` : r?.title || noRecipe(p.recipe_id);
           const sub = !p ? (ready && canEdit && !past ? (eggs && iso === shrove ? 'Pancakes?' : 'Tap to choose') : '') : p.kind === 'out' ? p.note || '' : p.kind === 'leftovers' ? (src ? `From ${LONG[fromIso(src.date).getDay()]}` : '') : [p.locked && 'Locked', p.makes_leftovers && 'Makes leftovers'].filter(Boolean).join(' · ');
           const photo = r?.photo_path && urls[r.photo_path];
           const egg = hunt.includes(iso) && !eggsFound.includes(iso);
@@ -274,7 +290,7 @@ export function Week({ household, member, say, memberships, userId }) {
               aria-label={`${LONG[fromIso(iso).getDay()]} ${fromIso(iso).getDate()}: ${title}`}
               onPointerDown={(e) => pressStart(e, iso)}
               onContextMenu={(e) => p && canEdit && e.preventDefault()}
-              onClick={() => { if (skipClick.current || !ready) return; canEdit ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`); }}>
+              onClick={() => { if (skipClick.current || !shown) return; canEdit && ready ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`); }}>
               <div class="pic">
                 {kind === 'out' ? <Icon name="out" size={32} stroke={1.8} /> : photo ? <img src={photo} alt="" /> : kind === 'empty' ? ready && <Icon name="plus" size={28} /> : <Icon name="bowl" size={30} stroke={1.8} />}
                 <span class="day">{isToday ? `Tonight · ${dayLabel(iso)}` : dayLabel(iso)}{p?.locked && <Icon name="lock" size={13} stroke={2.6} />}</span>
@@ -299,7 +315,7 @@ export function Week({ household, member, say, memberships, userId }) {
       <section>
         <div class="row-head">
           <h2 style="margin:0;font-size:18px;line-height:24px">{EXTRAS_NAME}</h2>
-          {canEdit && <button class="link" style="margin-left:auto" onClick={() => setPickingExtra(true)}>+ Add</button>}
+          {canEdit && ready && <button class="link" style="margin-left:auto" onClick={() => setPickingExtra(true)}>+ Add</button>}
         </div>
         {extras.length ? (
           <ul class="card shop">
@@ -309,8 +325,8 @@ export function Week({ household, member, say, memberships, userId }) {
               return (
                 <li>
                   {photo ? <img class="thumb" style="width:44px;height:44px" src={photo} alt="" /> : <span class="thumb" style="width:44px;height:44px;background:var(--butter);display:flex;align-items:center;justify-content:center"><Icon name="bowl" size={20} /></span>}
-                  <a class="shop-text" href={`#/recipe/${x.recipe_id}`} style="text-decoration:none;color:var(--ink)"><span class="nm" style="font-weight:700">{r?.title || 'Recipe removed'}</span></a>
-                  {canEdit ? (
+                  <a class="shop-text" href={`#/recipe/${x.recipe_id}`} style="text-decoration:none;color:var(--ink)"><span class="nm" style="font-weight:700">{r?.title || noRecipe(x.recipe_id)}</span></a>
+                  {canEdit && ready ? (
                     <>
                       <button class="x2" style="height:40px;min-width:52px;font-size:16px" aria-pressed={x.multiplier === 2 ? 'true' : 'false'} aria-label={`Double ${r?.title || 'it'}`} onClick={() => extraRun(() => updateExtra(x.id, { multiplier: x.multiplier === 2 ? 1 : 2 }))}>×2</button>
                       <button class="icon-btn" aria-label={`Remove ${r?.title || 'extra'}`} onClick={() => extraRun(() => removeExtra(x.id))}><Icon name="close" size={18} /></button>

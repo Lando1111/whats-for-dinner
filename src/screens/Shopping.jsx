@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { supabase, friendly } from '../lib/supabase.js';
+import { supabase } from '../lib/supabase.js';
 import { useRecipes, isoDate } from '../lib/data.js';
-import { fetchItems, fetchSections, cachedItems, run, flush, keep, pendingCount, updateCache, fetchNights, cachedNights } from '../lib/shopping.js';
+import { fetchItems, fetchSections, cachedItems, cachedSections, save, flush, counts, watchQueue, dropRefused, withChanges, fetchNights, cachedNights } from '../lib/shopping.js';
+import { onWake, retrySoon } from '../lib/wake.js';
 import { forNight } from '../lib/fresh.js';
 import { SECTION_LABEL, memoryFor } from '../lib/sections.js';
 import { useSectionOrder } from '../lib/prefs.js';
@@ -23,10 +24,14 @@ export function Shopping({ household, say, userId, memberships }) {
   const [switching, setSwitching] = useState(false);
   const recipes = useRecipes() || [];
   const titleOf = useMemo(() => Object.fromEntries(recipes.map((r) => [r.id, r.title])), [recipes]);
-  const [items, setItems] = useState(cachedItems);
+  const [items, setItems] = useState(() => cachedItems(household.id));
   const [nights, setNights] = useState(() => cachedNights(household.id)); // cooked nights, for fresh items' 'For Thu 10 Dec'
-  const [sections, setSections] = useState({});
-  const [sectionsLoaded, setSectionsLoaded] = useState(false);
+  const [sections, setSections] = useState(() => cachedSections(household.id) || {});
+  const [sectionsLoaded, setSectionsLoaded] = useState(() => !!cachedSections(household.id));
+  const [loaded, setLoaded] = useState(false); // the latest list has arrived since this screen opened
+  const [queued, setQueued] = useState(counts); // changes not yet confirmed by the server
+  useEffect(() => { setQueued(counts()); return watchQueue(setQueued); }, []);
+  const loadNo = useRef(0);
   const [aisles, setAisles] = useState(false);
   const aisleOrder = useSectionOrder();
   const guide = household.settings?.aisle_guide || null;
@@ -49,24 +54,27 @@ export function Shopping({ household, say, userId, memberships }) {
   const [magic, setMagic] = useState(false); // 'abracadabra': the list shuffles and settles back
 
   const load = useCallback(async () => {
+    const no = ++loadNo.current;
     try {
+      if (!navigator.onLine) throw new Error('offline');
       await flush();
-      const [it, sec] = await Promise.all([fetchItems(), fetchSections()]);
-      setItems(it); setSections(sec); setSectionsLoaded(true); setOffline(false);
+      const [it, sec] = await Promise.all([fetchItems(household.id), fetchSections(household.id)]);
+      if (no !== loadNo.current) return; // a later load has taken over
+      setItems(it); setSections(sec); setSectionsLoaded(true); setLoaded(true); setOffline(false);
       const now = new Date();
       fetchNights(household.id, isoDate(now), isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 13))).then(setNights).catch(() => {});
-    } catch { setOffline(true); }
+    } catch { if (no === loadNo.current) { setOffline(true); retrySoon(); } }
   }, [household.id]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    const on = () => { setOffline(false); load(); };
     const off = () => setOffline(true);
-    addEventListener('online', on); addEventListener('offline', off);
+    addEventListener('offline', off);
+    const stop = onWake(load);
     const ch = supabase.channel(`shop-${household.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_items', filter: `household_id=eq.${household.id}` }, () => load())
-      .subscribe();
-    return () => { removeEventListener('online', on); removeEventListener('offline', off); supabase.removeChannel(ch); };
+      .subscribe((status) => { if (status === 'SUBSCRIBED') load(); }); // also after a reconnect: anything missed meanwhile
+    return () => { stop(); removeEventListener('offline', off); supabase.removeChannel(ch); };
   }, [household.id, load]);
 
   // Leaving the list (another tab, another app, screen off) ends the Undo time: save those ticks and
@@ -78,11 +86,10 @@ export function Shopping({ household, say, userId, memberships }) {
       if (!due.length) return;
       Object.values(timers.current).forEach(clearTimeout);
       timers.current = {}; waiting.current = {};
-      const made = due.map((make) => make());
-      const after = (cur) => made.reduce((list, c) => c.change(list), cur);
-      updateCache(after); setItems(after);
+      const ops = due.map((make) => make());
+      setItems((cur) => withChanges(cur, ops));
       setPending({}); setLeaving({}); setRemoving({}); setSnack(null);
-      keep(made.map((c) => c.op)).catch(() => {});
+      save(...ops);
     };
     const hidden = () => { if (document.visibilityState === 'hidden') saveNow(); };
     document.addEventListener('visibilitychange', hidden);
@@ -90,11 +97,10 @@ export function Shopping({ household, say, userId, memberships }) {
     return () => { document.removeEventListener('visibilitychange', hidden); removeEventListener('pagehide', saveNow); saveNow(); };
   }, []);
 
-  const local = (fn) => { setItems((cur) => { const next = fn(cur); updateCache(() => next); return next; }); };
-
-  async function act(op, localFn) {
-    if (localFn) local(localFn);
-    try { const sent = await run(op); if (!sent) setOffline(true); } catch (e) { say(friendly(e), true); load(); }
+  // Make changes: on screen and kept on the phone at once, then sent when possible.
+  async function act(...ops) {
+    setItems((cur) => withChanges(cur, ops));
+    if (!await save(...ops)) setOffline(true);
   }
 
   function tick(item) {
@@ -110,18 +116,15 @@ export function Shopping({ household, say, userId, memberships }) {
     };
     const last = !done((id) => pending[id]) && done((id) => id === item.id || pending[id]);
     if (last) { setCheer(true); confetti(); buzz([20, 60, 40]); secret('clean_sweep', say, 5600); } else buzz(10);
-    waiting.current[item.id] = () => {
-      const at = new Date().toISOString();
-      return { op: { type: 'update', id: item.id, fields: { archived_at: at } }, change: (cur) => cur.map((x) => (x.id === item.id ? { ...x, archived_at: at } : x)) };
-    };
+    waiting.current[item.id] = () => ({ type: 'update', id: item.id, fields: { archived_at: new Date().toISOString() } });
     timers.current[item.id] = setTimeout(() => {
       const archive = () => {
-        const { op, change } = waiting.current[item.id]();
+        const op = waiting.current[item.id]();
         delete timers.current[item.id]; delete waiting.current[item.id];
         setPending((p) => { const n = { ...p }; delete n[item.id]; return n; });
         setLeaving((p) => { const n = { ...p }; delete n[item.id]; return n; });
         setSnack((s) => (s?.item.id === item.id ? null : s));
-        act(op, change);
+        act(op);
       };
       if (!motionOn()) return archive();
       setLeaving((p) => ({ ...p, [item.id]: true }));
@@ -136,13 +139,13 @@ export function Shopping({ household, say, userId, memberships }) {
     setRemoving((p) => ({ ...p, [item.id]: true }));
     setSnack({ item, at: Date.now(), removed: true });
     buzz(10);
-    waiting.current[item.id] = () => ({ op: { type: 'delete', id: item.id }, change: (cur) => cur.filter((x) => x.id !== item.id) });
+    waiting.current[item.id] = () => ({ type: 'delete', id: item.id });
     timers.current[item.id] = setTimeout(() => {
-      const { op, change } = waiting.current[item.id]();
+      const op = waiting.current[item.id]();
       delete timers.current[item.id]; delete waiting.current[item.id];
       setRemoving((p) => { const n = { ...p }; delete n[item.id]; return n; });
       setSnack((s) => (s?.item.id === item.id ? null : s));
-      act(op, change);
+      act(op);
     }, UNDO_MS);
   }
 
@@ -178,7 +181,7 @@ export function Shopping({ household, say, userId, memberships }) {
     const row = { id: crypto.randomUUID(), household_id: household.id, name, quantity: p.quantity, unit: p.unit, category: placeFor(name, sections, guide), organic: !!mem?.organic, buy_note: mem?.buy_note || null, recipe_ids: [], created_by: userId, created_at: new Date().toISOString(), archived_at: null };
     setText('');
     setCheer(false);
-    act({ type: 'add', row }, (cur) => [...cur, row]);
+    act({ type: 'add', row });
   }
 
   // Edit an item's amount and name, typed the same way as adding one.
@@ -193,7 +196,7 @@ export function Shopping({ household, say, userId, memberships }) {
     const name = nameOf(p);
     const fields = { name, quantity: p.quantity ?? null, unit: p.unit || null };
     if (name.toLowerCase() !== item.name.toLowerCase()) fields.category = placeFor(name, sections, guide);
-    act({ type: 'update', id: item.id, fields }, (cur) => cur.map((x) => (x.id === item.id ? { ...x, ...fields } : x)));
+    act({ type: 'update', id: item.id, fields });
     setEdit((e) => (e && e.id === item.id ? { ...e, ...fields } : e));
     setItemText(asText({ ...item, ...fields }));
     say(`Changed to ${asText({ ...item, ...fields })}`);
@@ -209,13 +212,13 @@ export function Shopping({ household, say, userId, memberships }) {
 
   function move(item, section) {
     remember(item, { section });
-    act({ type: 'update', id: item.id, fields: { category: section } }, (cur) => cur.map((x) => (x.id === item.id ? { ...x, category: section } : x)));
+    act({ type: 'update', id: item.id, fields: { category: section } });
     setEdit(null);
   }
 
   function setPref(item, fields) {
     remember(item, fields);
-    act({ type: 'update', id: item.id, fields }, (cur) => cur.map((x) => (x.id === item.id ? { ...x, ...fields } : x)));
+    act({ type: 'update', id: item.id, fields });
     setEdit((e) => (e && e.id === item.id ? { ...e, ...fields } : e));
   }
 
@@ -276,7 +279,7 @@ export function Shopping({ household, say, userId, memberships }) {
       const at = changes.find((c) => c.id === item.id);
       if (at) at.category = to.section; else changes.push({ id: item.id, category: to.section });
     }
-    for (const { id, ...fields } of changes) act({ type: 'update', id, fields }, (cur) => cur.map((x) => (x.id === id ? { ...x, ...fields } : x)));
+    for (const { id, ...fields } of changes) act({ type: 'update', id, fields });
     buzz(12);
     if (from !== to.section) say(`Moved to ${groupLabel(to.section, guide)}`);
   }
@@ -303,12 +306,19 @@ export function Shopping({ household, say, userId, memberships }) {
       <header class="row-head">
         <h1 class="title">Shopping list</h1>
         <span class="cap" style="margin-left:auto;display:flex;align-items:center;gap:4px">
-          {offline ? <>Offline{pendingCount() ? ` · ${pendingCount()} to sync` : ''}</> : <><Icon name="check" size={14} stroke={2.6} />Synced</>}
+          {offline ? <>Offline{queued.waiting ? ` · ${queued.waiting} to sync` : ''}</> : queued.waiting || !loaded ? 'Syncing…' : queued.refused ? 'Not all saved' : <><Icon name="check" size={14} stroke={2.6} />Synced</>}
         </span>
       </header>
       <HouseholdChip memberships={memberships} household={household} onOpen={() => { saveNowRef.current(); setSwitching(true); }} />
       {switching && <HouseholdSwitch memberships={memberships} current={household.id} userId={userId} onClose={() => setSwitching(false)} say={say} />}
-      {offline && <p class="cap" style="margin:0;padding:8px 12px;border-radius:12px;background:var(--duck);color:var(--ink)">No reception. You can keep ticking; changes sync when you're back online.</p>}
+      {offline && <p class="cap" style="margin:0;padding:8px 12px;border-radius:12px;background:var(--duck);color:var(--ink)">Can't connect right now. You can keep ticking: changes are saved on this phone and sync when you're back online.</p>}
+      {queued.refused > 0 && (
+        <div class="card" role="alert" style="padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">
+          <span style="flex:1;min-width:180px">{queued.refused === 1 ? "One change couldn't be saved" : `${queued.refused} changes couldn't be saved`}.</span>
+          <button class="btn outline sm" onClick={load}>Try again</button>
+          <button class="link" onClick={() => { dropRefused(); load(); }}>Undo {queued.refused === 1 ? 'it' : 'them'}</button>
+        </div>
+      )}
 
       <div class="seg" role="tablist">
         <button role="tab" aria-pressed={tab === 'buy' ? 'true' : 'false'} aria-selected={tab === 'buy'} onClick={() => setTab('buy')}>To buy · {toBuy.length - Object.keys(pending).length}</button>
@@ -367,7 +377,7 @@ export function Shopping({ household, say, userId, memberships }) {
               {bought.map((i) => (
                 <li>
                   <span class="shop-text"><span class="nm" style="text-decoration:line-through;color:var(--muted)">{i.name}</span><span class="cap">{amount(i)}</span></span>
-                  <button class="link" style="margin-left:auto" onClick={() => act({ type: 'update', id: i.id, fields: { archived_at: null } }, (cur) => cur.map((x) => (x.id === i.id ? { ...x, archived_at: null } : x)))}>Put back</button>
+                  <button class="link" style="margin-left:auto" onClick={() => act({ type: 'update', id: i.id, fields: { archived_at: null } })}>Put back</button>
                 </li>
               ))}
             </ul>

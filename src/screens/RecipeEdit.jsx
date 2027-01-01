@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
-import { useRecipes, saveRecipe, deleteRecipe, setRecipePhoto, SEASON_LIST, PROTEINS, MEAL_TYPES, OCCASIONS, EXTRAS_NAME } from '../lib/data.js';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { useRecipes, useMissingRecipes, saveRecipe, deleteRecipe, setRecipePhoto, SEASON_LIST, PROTEINS, MEAL_TYPES, OCCASIONS, EXTRAS_NAME } from '../lib/data.js';
 import { parseIngredients, parseMethod, guessProtein, parseNumber } from '../lib/parse.js';
 import { editQty } from '../lib/units.js';
 import { readSharedText } from '../lib/sharetext.js';
@@ -30,8 +30,12 @@ function siteSystem(site = '', text = '') {
 
 export function RecipeEdit({ id, household, say }) {
   const recipes = useRecipes();
-  const existing = id && id !== 'new' ? recipes?.find((r) => r.id === id) : null;
-  if (id !== 'new' && recipes === null) return <main class="main no-tabs"><p class="cap">Loading…</p></main>;
+  const found = id && id !== 'new' ? recipes?.find((r) => r.id === id) : null;
+  const kept = useRef(null); // a refresh must never close the form while someone is typing in it
+  if (found || kept.current?.id !== id) kept.current = found;
+  const existing = kept.current;
+  const checking = useMissingRecipes(id === 'new' || existing ? [] : [id]);
+  if (id !== 'new' && !existing && (recipes === null || checking)) return <main class="main no-tabs"><p class="cap">Loading…</p></main>;
   if (id !== 'new' && !existing) return <main class="main no-tabs"><p>That recipe isn't here any more.</p></main>;
   return <Form key={id} existing={existing} household={household} say={say} />;
 }

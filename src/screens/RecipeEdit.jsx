@@ -56,6 +56,7 @@ function Form({ existing, household, say }) {
   const [paste, setPaste] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [recipeId] = useState(() => existing?.id || crypto.randomUUID()); // kept for every try at saving
   const [link, setLink] = useState('');
   const [importing, setImporting] = useState(false);
   const [pageFiles, setPageFiles] = useState(null);
@@ -244,10 +245,10 @@ function Form({ existing, household, say }) {
     if (!r.title.trim()) return say('Give the recipe a name first.', true);
     setBusy(true);
     try {
-      const id = await saveRecipe({ ...r, id: existing?.id, method: parseMethod(method) }, lines, household.id);
+      const id = await saveRecipe({ ...r, id: recipeId, method: parseMethod(method) }, lines, household.id, !existing);
       if (photo) {
-        const fresh = { id, photo_path: existing?.photo_path || null };
-        await setRecipePhoto(fresh, photo, household.id);
+        try { await setRecipePhoto({ id, photo_path: existing?.photo_path || null }, photo, household.id); }
+        catch { say("The recipe is saved, but the photo isn't. Tap Save recipe to try again.", true); setBusy(false); return; }
       }
       say('Recipe saved');
       go(`recipe/${id}`);

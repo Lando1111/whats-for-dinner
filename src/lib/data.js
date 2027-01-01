@@ -37,38 +37,11 @@ export function useRecipes() {
 export const recipeById = (id) => (recipes || []).find((r) => r.id === id) || null;
 export function clearRecipeCache() { recipes = null; }
 
-export async function saveRecipe(recipe, lines, householdId) {
-  const row = {
-    household_id: householdId,
-    title: recipe.title.trim(),
-    servings: recipe.servings || 4,
-    method: recipe.method,
-    seasons: recipe.seasons?.length ? recipe.seasons : ['all'],
-    protein: recipe.protein || null,
-    occasions: recipe.occasions || [],
-    makes_leftovers: !!recipe.makes_leftovers,
-    measure_system: recipe.measure_system || 'AU',
-    meal_type: recipe.meal_type || 'dinner',
-    source_url: recipe.source_url || null,
-    source_note: recipe.source_note || null
-  };
-  let id = recipe.id;
-  if (id) {
-    const { error } = await supabase.from('recipes').update(row).eq('id', id);
-    if (error) throw error;
-    const del = await supabase.from('ingredients').delete().eq('recipe_id', id);
-    if (del.error) throw del.error;
-  } else {
-    const { data, error } = await supabase.from('recipes').insert(row).select('id').single();
-    if (error) throw error;
-    id = data.id;
-  }
-  // Main ingredients first, then the garnish & toppings.
-  const ing = [...lines.filter((l) => !l.garnish), ...lines.filter((l) => l.garnish)]
+// The ingredient rows to save: main ingredients first, then the garnish & toppings.
+export function ingredientRows(lines) {
+  return [...lines.filter((l) => !l.garnish), ...lines.filter((l) => l.garnish)]
     .filter((l) => (l.name || '').trim())
     .map((l, i) => ({
-      recipe_id: id,
-      household_id: householdId,
       position: i,
       quantity: typeof l.quantity === 'number' ? l.quantity : parseNumber(String(l.quantity ?? '')),
       unit: (l.unit || '').trim() || null,
@@ -76,12 +49,36 @@ export async function saveRecipe(recipe, lines, householdId) {
       note: (l.note || '').trim() || null,
       garnish: !!l.garnish
     }));
-  if (ing.length) {
-    const { error } = await supabase.from('ingredients').insert(ing);
-    if (error) throw error;
-  }
+}
+
+// Saves the recipe and its ingredients in one database call, all or nothing. A new recipe brings its
+// own id, so saving again after a dropped connection can't make a second copy.
+export async function saveRecipe(recipe, lines, householdId, isNew) {
+  const rows = ingredientRows(lines);
+  const long = rows.find((l) => l.name.length > 120);
+  if (long) throw new Error(`"${long.name.slice(0, 30)}…" is too long. Put a comma after the ingredient's name, then the rest.`);
+  const { error } = await supabase.rpc('save_recipe', {
+    p_id: recipe.id,
+    p_new: !!isNew,
+    p_recipe: {
+      household_id: householdId,
+      title: recipe.title.trim(),
+      servings: recipe.servings || 4,
+      method: recipe.method,
+      seasons: recipe.seasons?.length ? recipe.seasons : ['all'],
+      protein: recipe.protein || null,
+      occasions: recipe.occasions || [],
+      makes_leftovers: !!recipe.makes_leftovers,
+      measure_system: recipe.measure_system || 'AU',
+      meal_type: recipe.meal_type || 'dinner',
+      source_url: recipe.source_url || null,
+      source_note: recipe.source_note || null
+    },
+    p_ingredients: rows
+  });
+  if (error) throw error;
   await refreshRecipes();
-  return id;
+  return recipe.id;
 }
 
 export async function deleteRecipe(recipe) {

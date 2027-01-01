@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { editQty } from '../src/lib/units.js';
 import { parseNumber } from '../src/lib/parse.js';
+import { ingredientRows } from '../src/lib/data.js';
 import { planFill, leftoversBlocked } from '../src/lib/plan.js';
 import { readAll, backupName } from '../src/lib/backup.js';
 
@@ -17,6 +18,14 @@ test('edit boxes still show real fractions', () => {
   assert.equal(editQty(2 / 3), '⅔');
   assert.equal(editQty(3), '3');
   assert.equal(editQty(null), '');
+});
+
+test('ingredient rows: blanks dropped, garnish last, amounts read', () => {
+  const rows = ingredientRows([{ name: 'lime', garnish: true, quantity: '1' }, { name: ' ' }, { name: ' mince ', quantity: '1.2', unit: 'kg', note: '' }]);
+  assert.deepEqual(rows, [
+    { position: 0, quantity: 1.2, unit: 'kg', name: 'mince', note: null, garnish: false },
+    { position: 1, quantity: 1, unit: null, name: 'lime', note: null, garnish: true }
+  ]);
 });
 
 test('Fill the week only chooses empty nights', () => {

@@ -51,14 +51,23 @@ export async function run(op) {
   return false;
 }
 
-export async function flush() {
+// Changes that must not wait for the connection (the app is being left): keep them, then send.
+export function keep(ops) { write(QUEUE, [...read(QUEUE, []), ...ops]); return flush(); }
+
+// Send waiting changes. One run at a time, and anything added meanwhile stays in the queue.
+let flushing = null;
+export function flush() {
+  flushing ||= sendQueue().finally(() => { flushing = null; });
+  return flushing;
+}
+async function sendQueue() {
   const queue = read(QUEUE, []);
   if (!queue.length || !navigator.onLine) return 0;
   const left = [];
   for (const op of queue) {
     try { const { error } = await apply(op); if (error && /fetch|network/i.test(error.message || '')) left.push(op); } catch { left.push(op); }
   }
-  write(QUEUE, left);
+  write(QUEUE, [...left, ...read(QUEUE, []).slice(queue.length)]);
   return queue.length - left.length;
 }
 

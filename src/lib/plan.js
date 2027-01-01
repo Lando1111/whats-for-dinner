@@ -18,6 +18,17 @@ export async function upsertNight(householdId, date, fields) {
   return data;
 }
 
+// Plan a night only if nothing is there yet. Returns false, and changes nothing, if it's already planned
+// (for example on the other phone a moment ago).
+export async function addNight(householdId, date, fields) {
+  const { data, error } = await supabase
+    .from('meal_plan')
+    .upsert({ household_id: householdId, date, ...fields }, { onConflict: 'household_id,date', ignoreDuplicates: true })
+    .select();
+  if (error) throw error;
+  return data.length > 0;
+}
+
 // Put a recipe on a night. Leftovers nights that came from this night follow the new recipe.
 export async function planRecipe(householdId, date, recipe, { multiplier = 1, existing = null } = {}) {
   const row = await upsertNight(householdId, date, {
@@ -47,11 +58,26 @@ export async function updateNight(row, fields) {
 // Make the chosen nights the leftovers of `source`; remove any it no longer has.
 export async function setLeftoverNights(householdId, source, dates, plan) {
   const current = plan.filter((p) => p.leftovers_from_id === source.id);
-  for (const p of current) if (!dates.includes(p.date)) await supabase.from('meal_plan').delete().eq('id', p.id);
+  for (const p of current) {
+    if (dates.includes(p.date)) continue;
+    const { error } = await supabase.from('meal_plan').delete().eq('id', p.id);
+    if (error) throw error;
+  }
   for (const date of dates) {
     if (current.some((p) => p.date === date)) continue;
-    await upsertNight(householdId, date, { kind: 'leftovers', recipe_id: source.recipe_id, leftovers_from_id: source.id, multiplier: 1, makes_leftovers: false, locked: false, note: null });
+    const added = await addNight(householdId, date, { kind: 'leftovers', recipe_id: source.recipe_id, leftovers_from_id: source.id, multiplier: 1, makes_leftovers: false, locked: false, note: null });
+    if (!added) throw new Error('That night is already planned. Clear it first to use it for leftovers.');
   }
+}
+
+// Why a night can't take leftovers from `source` (null = it can). `plan` must cover the nights after the week too.
+export function leftoversBlocked(plan, date, source) {
+  const p = plan.find((x) => x.date === date);
+  if (!p || (source && p.leftovers_from_id === source.id)) return null;
+  if (p.locked) return 'locked';
+  if (p.kind === 'out') return 'out';
+  if (p.kind === 'leftovers') return 'other leftovers';
+  return 'planned';
 }
 
 // ---------- random picks ----------

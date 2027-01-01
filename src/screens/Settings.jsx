@@ -8,6 +8,7 @@ import { secret } from '../lib/trophies.js';
 import { TrophyCabinet } from '../Eggs.jsx';
 import { HouseholdSwitch } from './HouseholdSwitch.jsx';
 import { AisleGuide } from './AisleGuide.jsx';
+import { saveBackup } from '../lib/backup.js';
 import { Icon } from '../icons.jsx';
 
 const WEEKDAYS = [['M', 'Monday', 1], ['T', 'Tuesday', 2], ['W', 'Wednesday', 3], ['T', 'Thursday', 4], ['F', 'Friday', 5], ['S', 'Saturday', 6], ['S', 'Sunday', 0]];
@@ -40,6 +41,7 @@ export function Settings({ member, household, reload, say, memberships, userId }
   const [eggs, setEggsState] = useState(eggsOn());
   const [cabinet, setCabinet] = useState(false);
   const [taps, setTaps] = useState(0);
+  const [copying, setCopying] = useState(false);
   const trophyCount = seenTrophies(household.id).size + foundSecrets().size;
 
   // Like Android's hidden developer options: tap the version seven times.
@@ -70,6 +72,12 @@ export function Settings({ member, household, reload, say, memberships, userId }
     reload();
   }
 
+  async function saveCopy() {
+    setCopying(true);
+    try { const n = await saveBackup(household); say(`Copy saved to your downloads: ${n} ${n === 1 ? 'recipe' : 'recipes'}, plus your plan and list.`); } catch (e) { say(friendly(e), true); }
+    setCopying(false);
+  }
+
   async function saveGuide(guide) {
     const { error } = await supabase.from('households').update({ settings: { ...s, aisle_guide: guide } }).eq('id', household.id);
     if (error) { say(friendly(error), true); throw error; }
@@ -89,9 +97,13 @@ export function Settings({ member, household, reload, say, memberships, userId }
             <span style="display:flex;flex-direction:column"><span>{household.name}</span><span class="cap">People, invites and access</span></span>
             <span style="margin-left:auto;display:flex;align-items:center;gap:4px;color:var(--beet);font-weight:700;font-size:15px">Manage<Icon name="next" size={18} stroke={2.4} /></span>
           </a>
-          <button class="row" style="width:100%;padding:0;background:none;border:0;text-align:left;color:var(--ink)" onClick={() => setSwitching(true)}>
+          <button class="row" style="width:100%;padding:0;background:none;border:0;border-bottom:1px solid var(--line);text-align:left;color:var(--ink)" onClick={() => setSwitching(true)}>
             <span style="display:flex;flex-direction:column"><span>Your households</span><span class="cap">{memberships.length > 1 ? `Switch between your ${memberships.length} households` : 'Start your own, or join another as a shopper'}</span></span>
             <span style="margin-left:auto;display:flex;align-items:center;gap:4px;color:var(--beet);font-weight:700;font-size:15px">{memberships.length > 1 ? 'Switch' : 'Open'}<Icon name="next" size={18} stroke={2.4} /></span>
+          </button>
+          <button class="row" style="width:100%;padding:8px 0;background:none;border:0;text-align:left;color:var(--ink)" disabled={copying} onClick={saveCopy}>
+            <span style="display:flex;flex-direction:column"><span>Save a copy</span><span class="cap">A backup file of your recipes, plan and list. Photos aren't included.</span></span>
+            <span style="margin-left:auto;flex:none;color:var(--beet);font-weight:700;font-size:15px">{copying ? 'Saving…' : 'Save'}</span>
           </button>
         </div>
         {switching && <HouseholdSwitch memberships={memberships} current={household.id} userId={userId} onClose={() => setSwitching(false)} say={say} />}

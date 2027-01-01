@@ -102,6 +102,16 @@ export function formatQty(q) {
   return whole ? `${whole}${glyph}` : glyph;
 }
 
+// An amount for an edit box: a fraction only when it's the same number, so opening and saving a
+// recipe never changes it (1.2 stays 1.2, not 1¼).
+export function editQty(q) {
+  if (q == null || Number.isNaN(q)) return '';
+  const whole = Math.floor(q + 1e-9);
+  const hit = FRACTIONS.find(([f]) => Math.abs(q - whole - f) < 0.004);
+  if (hit) return whole ? `${whole}${hit[1]}` : hit[1];
+  return String(Number(q.toFixed(4)));
+}
+
 const roundTo = (q, step) => Math.round(q / step) * step;
 const UNIT_LABEL = { g: 'g', kg: 'kg', ml: 'ml', l: 'L', tsp: 'tsp', tbsp: 'tbsp', cup: 'cup', oz: 'oz', lb: 'lb', fl_oz: 'fl oz', pint: 'pint', quart: 'quart' };
 

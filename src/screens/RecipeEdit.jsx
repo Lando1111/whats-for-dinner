@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useRecipes, saveRecipe, deleteRecipe, setRecipePhoto, SEASON_LIST, PROTEINS, MEAL_TYPES, OCCASIONS, EXTRAS_NAME } from '../lib/data.js';
 import { parseIngredients, parseMethod, guessProtein, parseNumber } from '../lib/parse.js';
-import { formatQty } from '../lib/units.js';
+import { editQty } from '../lib/units.js';
 import { readSharedText } from '../lib/sharetext.js';
 import { supabase, friendly } from '../lib/supabase.js';
 import { go, back } from '../lib/router.js';
@@ -12,7 +12,7 @@ import { PickPhoto } from '../PickPhoto.jsx';
 // Android's number pad has no '/', so the amount box gets its own fraction keys while it's in use.
 const FRACTION_KEYS = ['¼', '⅓', '½', '⅔', '¾', '/'];
 const blankLine = () => ({ quantity: '', unit: '', name: '', note: '', ok: true });
-const qtyText = (q) => (q == null || q === '' ? '' : typeof q === 'number' ? formatQty(q) : q);
+const qtyText = (q) => (q == null || q === '' ? '' : typeof q === 'number' ? editQty(q) : q);
 
 // Which measuring system a recipe website uses. Australian sites (.au) use 250 ml cups and 20 ml tablespoons;
 // RecipeTin Eats and most international sites use 250 ml cups and 15 ml tablespoons ("metric").

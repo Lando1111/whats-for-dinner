@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { supabase, friendly } from '../lib/supabase.js';
 import { useRecipes, usePhotoUrls, isoDate, fromIso, EXTRAS_NAME } from '../lib/data.js';
-import { loadPlan, planRecipe, clearNight, updateNight, upsertNight, setLeftoverNights, pickRecipe, planFill, weekDatesFrom, loadExtras, addExtra, updateExtra, removeExtra, moveNight } from '../lib/plan.js';
+import { loadPlan, addNight, leftoversBlocked, planRecipe, clearNight, updateNight, upsertNight, setLeftoverNights, pickRecipe, planFill, weekDatesFrom, loadExtras, addExtra, updateExtra, removeExtra, moveNight } from '../lib/plan.js';
 import { checkMove, dayName } from '../lib/movenight.js';
 import { Recipes } from './Recipes.jsx';
 import { Icon } from '../icons.jsx';
@@ -35,6 +35,10 @@ export function Week({ household, member, say, memberships, userId }) {
   const recipes = useRecipes();
   const [offset, setOffset] = useState(0);
   const [plan, setPlan] = useState([]);
+  const [ahead, setAhead] = useState([]); // the six nights after this week, for choosing leftovers nights
+  const [loaded, setLoaded] = useState(null); // Monday of the week `plan` holds
+  const [failed, setFailed] = useState(false);
+  const loadNo = useRef(0);
   const [recent, setRecent] = useState([]);
   const [open, setOpen] = useState(null); // date iso
   const [busy, setBusy] = useState(false);
@@ -52,17 +56,30 @@ export function Week({ household, member, say, memberships, userId }) {
   const todayIso = isoDate(new Date());
   const repeatWeeks = household.settings?.no_repeat_weeks ?? 2;
 
+  // The week on screen, the weeks before it (no repeats) and the six nights after it (leftovers).
+  const fetchWeek = async () => {
+    const from = new Date(start); from.setDate(from.getDate() - repeatWeeks * 7);
+    const to = fromIso(dates[6]); to.setDate(to.getDate() + 6);
+    const rows = await loadPlan(isoDate(from), isoDate(to));
+    return {
+      plan: rows.filter((r) => r.date >= dates[0] && r.date <= dates[6]),
+      ahead: rows.filter((r) => r.date > dates[6]),
+      recent: rows.filter((r) => r.date < dates[0] && r.recipe_id).map((r) => r.recipe_id)
+    };
+  };
   const load = useCallback(async () => {
+    const no = ++loadNo.current;
     try {
-      const from = new Date(start); from.setDate(from.getDate() - repeatWeeks * 7);
-      const rows = await loadPlan(isoDate(from), dates[6]);
-      setPlan(rows.filter((r) => r.date >= dates[0]));
-      setRecent(rows.filter((r) => r.date < dates[0] && r.recipe_id).map((r) => r.recipe_id));
-      setExtras(await loadExtras(dates[0]));
-    } catch (e) { say(friendly(e), true); }
+      const [week, ex] = await Promise.all([fetchWeek(), loadExtras(dates[0])]);
+      if (no !== loadNo.current) return; // a later load (or another week) has taken over
+      setPlan(week.plan); setAhead(week.ahead); setRecent(week.recent); setExtras(ex);
+      setLoaded(dates[0]); setFailed(false);
+    } catch (e) { if (no === loadNo.current) { setFailed(true); say(friendly(e), true); } }
   }, [dates[0], repeatWeeks]);
+  // Until this week has loaded, its nights aren't known to be empty: show that, and don't let anything be planned.
+  const ready = loaded === dates[0];
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { setFailed(false); load(); }, [load]);
 
   // Live updates from the other phone.
   useEffect(() => {
@@ -174,19 +191,26 @@ export function Week({ household, member, say, memberships, userId }) {
     const box = e.currentTarget.getBoundingClientRect();
     setBusy(true);
     try {
-      const picks = planFill({ recipes, weekDates: dates.filter((d) => d >= todayIso), plan, recent, settings: household.settings });
-      for (const { date, recipe } of picks) await planRecipe(household.id, date, recipe);
+      // Check the plan again first, and only ever add to empty nights.
+      const now = await fetchWeek();
+      const future = dates.filter((d) => d >= todayIso);
+      const chosen = planFill({ recipes, weekDates: future, plan: now.plan, recent: now.recent, settings: household.settings });
+      const picks = [];
+      for (const pick of chosen) {
+        const { date, recipe } = pick;
+        if (await addNight(household.id, date, { kind: 'cook', recipe_id: recipe.id, multiplier: 1, makes_leftovers: !!recipe.makes_leftovers, note: null, leftovers_from_id: null })) picks.push(pick);
+      }
       await load();
       if (picks.length) {
         setFresh(Object.fromEntries(picks.map((p, i) => [p.date, i])));
         setTimeout(() => setFresh({}), 1600);
         buzz(15);
         // Whole week planned: a small burst from the tile.
-        if (picks.length >= emptyFuture) confetti({ x: box.left + box.width / 2, y: box.top + box.height / 2, count: 70, spread: 100, duration: 2000 });
+        if (now.plan.filter((p) => p.date >= todayIso).length + picks.length >= future.length) confetti({ x: box.left + box.width / 2, y: box.top + box.height / 2, count: 70, spread: 100, duration: 2000 });
         trophies();
       }
       say(picks.length ? `Filled ${picks.length} ${picks.length === 1 ? 'night' : 'nights'}. Tap any night to change it.` : 'No empty nights left to fill.');
-    } catch (e) { say(friendly(e), true); }
+    } catch (e) { say(friendly(e), true); load(); }
     setBusy(false);
   }
 
@@ -225,6 +249,12 @@ export function Week({ household, member, say, memberships, userId }) {
         {canEdit && <a class="btn outline" href={`#/build/${dates[0]}`} style="margin-left:auto;height:44px;padding:0 14px;font-size:14px;gap:6px"><Icon name="cart" size={20} />Build list</a>}
       </div>
 
+      {failed && !ready && (
+        <div class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px">
+          <span style="flex:1">Couldn't load this week.</span>
+          <button class="btn outline sm" onClick={() => { setFailed(false); load(); }}>Try again</button>
+        </div>
+      )}
       <div class="grid2">
         {dates.map((iso) => {
           const p = byDate[iso];
@@ -233,8 +263,8 @@ export function Week({ household, member, say, memberships, userId }) {
           const past = iso < todayIso;
           const kind = !p ? 'empty' : p.kind === 'leftovers' ? 'left' : p.kind;
           const src = p?.leftovers_from_id && plan.find((x) => x.id === p.leftovers_from_id);
-          const title = !p ? 'Nothing planned' : p.kind === 'out' ? 'Out for dinner' : p.kind === 'leftovers' ? `Leftovers: ${r?.title || 'meal'}` : r?.title || 'Recipe removed';
-          const sub = !p ? (canEdit && !past ? (eggs && iso === shrove ? 'Pancakes?' : 'Tap to choose') : '') : p.kind === 'out' ? p.note || '' : p.kind === 'leftovers' ? (src ? `From ${LONG[fromIso(src.date).getDay()]}` : '') : [p.locked && 'Locked', p.makes_leftovers && 'Makes leftovers'].filter(Boolean).join(' · ');
+          const title = !ready ? (failed ? "Couldn't load" : 'Loading…') : !p ? 'Nothing planned' : p.kind === 'out' ? 'Out for dinner' : p.kind === 'leftovers' ? `Leftovers: ${r?.title || 'meal'}` : r?.title || 'Recipe removed';
+          const sub = !p ? (ready && canEdit && !past ? (eggs && iso === shrove ? 'Pancakes?' : 'Tap to choose') : '') : p.kind === 'out' ? p.note || '' : p.kind === 'leftovers' ? (src ? `From ${LONG[fromIso(src.date).getDay()]}` : '') : [p.locked && 'Locked', p.makes_leftovers && 'Makes leftovers'].filter(Boolean).join(' · ');
           const photo = r?.photo_path && urls[r.photo_path];
           const egg = hunt.includes(iso) && !eggsFound.includes(iso);
           return (
@@ -244,9 +274,9 @@ export function Week({ household, member, say, memberships, userId }) {
               aria-label={`${LONG[fromIso(iso).getDay()]} ${fromIso(iso).getDate()}: ${title}`}
               onPointerDown={(e) => pressStart(e, iso)}
               onContextMenu={(e) => p && canEdit && e.preventDefault()}
-              onClick={() => { if (skipClick.current) return; canEdit ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`); }}>
+              onClick={() => { if (skipClick.current || !ready) return; canEdit ? setOpen(iso) : r && (location.hash = `#/recipe/${r.id}`); }}>
               <div class="pic">
-                {kind === 'out' ? <Icon name="out" size={32} stroke={1.8} /> : photo ? <img src={photo} alt="" /> : kind === 'empty' ? <Icon name="plus" size={28} /> : <Icon name="bowl" size={30} stroke={1.8} />}
+                {kind === 'out' ? <Icon name="out" size={32} stroke={1.8} /> : photo ? <img src={photo} alt="" /> : kind === 'empty' ? ready && <Icon name="plus" size={28} /> : <Icon name="bowl" size={30} stroke={1.8} />}
                 <span class="day">{isToday ? `Tonight · ${dayLabel(iso)}` : dayLabel(iso)}{p?.locked && <Icon name="lock" size={13} stroke={2.6} />}</span>
                 {p?.multiplier === 2 && <span class="badge">×2</span>}
               </div>
@@ -259,10 +289,10 @@ export function Week({ household, member, say, memberships, userId }) {
             </div>
           );
         })}
-        <button class="tile fill" disabled={!canEdit || busy || !emptyFuture} onClick={fill}>
+        <button class="tile fill" disabled={!canEdit || busy || !ready || !emptyFuture} onClick={fill}>
           <span class={busy ? 'roll' : ''} style="display:inline-flex;align-self:flex-start"><Icon name="dice" size={40} stroke={1.8} /></span>
           <span style="font:600 22px/26px var(--display)">{busy ? 'Filling…' : 'Fill the week'}</span>
-          <span style="font-size:13px;line-height:17px">{!canEdit ? 'Ask someone with full access' : emptyFuture ? 'Fills empty nights, keeps locked ones' : 'Every night is planned'}</span>
+          <span style="font-size:13px;line-height:17px">{!canEdit ? 'Ask someone with full access' : !ready ? (failed ? "The week hasn't loaded" : 'Waiting for the week to load') : emptyFuture ? 'Fills empty nights, keeps locked ones' : 'Every night is planned'}</span>
         </button>
       </div>
 
@@ -311,7 +341,7 @@ export function Week({ household, member, say, memberships, userId }) {
 
       {open && (
         <NightSheet
-          date={open} plan={plan} recipes={recipes || []} household={household} say={say} recent={recent}
+          date={open} plan={plan} ahead={ahead} recipes={recipes || []} household={household} say={say} recent={recent}
           dates={dates} today={todayIso} onMove={async (to) => { if (await moveTo(open, to)) setOpen(null); }}
           onChange={load} onClose={() => setOpen(null)} />
       )}
@@ -319,7 +349,7 @@ export function Week({ household, member, say, memberships, userId }) {
   );
 }
 
-function NightSheet({ date, plan, recipes, household, say, recent, dates, today, onMove, onChange, onClose }) {
+function NightSheet({ date, plan, ahead, recipes, household, say, recent, dates, today, onMove, onChange, onClose }) {
   const row = plan.find((p) => p.date === date);
   const rById = Object.fromEntries(recipes.map((r) => [r.id, r]));
   const recipe = row && rById[row.recipe_id];
@@ -391,15 +421,8 @@ function NightSheet({ date, plan, recipes, household, say, recent, dates, today,
 
   // Later nights (within the next 6) that could take leftovers from this one.
   const later = Array.from({ length: 6 }, (_, i) => { const x = new Date(d); x.setDate(d.getDate() + i + 1); return isoDate(x); });
-  const mine = plan.filter((p) => row && p.leftovers_from_id === row.id).map((p) => p.date);
-  const why = (iso) => {
-    const p = plan.find((x) => x.date === iso);
-    if (!p || mine.includes(iso)) return null;
-    if (p.locked) return 'locked';
-    if (p.kind === 'out') return 'out';
-    if (p.kind === 'leftovers') return 'other leftovers';
-    return 'planned';
-  };
+  const nights = [...plan, ...ahead];
+  const mine = nights.filter((p) => row && p.leftovers_from_id === row.id).map((p) => p.date);
   const leftoverDate = row?.kind === 'leftovers' && plan.find((p) => p.id === row.leftovers_from_id);
 
   return (
@@ -482,17 +505,17 @@ function NightSheet({ date, plan, recipes, household, say, recent, dates, today,
                 <div class="srow" style={row.makes_leftovers ? 'border-bottom:0' : ''}>
                   <Icon name="bowl" /><span style="display:flex;flex-direction:column"><span>Make leftovers</span><span class="cap">Pick the night(s) you'll eat them</span></span>
                   <button class="switch" role="switch" aria-checked={row.makes_leftovers ? 'true' : 'false'} aria-label="Make leftovers"
-                    onClick={() => run(async () => { if (row.makes_leftovers) await setLeftoverNights(household.id, row, [], plan); await updateNight(row, { makes_leftovers: !row.makes_leftovers }); })} />
+                    onClick={() => run(async () => { if (row.makes_leftovers) await setLeftoverNights(household.id, row, [], nights); await updateNight(row, { makes_leftovers: !row.makes_leftovers }); })} />
                 </div>
                 {row.makes_leftovers && (
                   <div style="padding-left:34px;display:flex;flex-direction:column;gap:6px">
                     <div role="group" aria-label="Leftovers nights" style="display:flex;gap:6px">
                       {later.map((iso) => {
                         const on = mine.includes(iso);
-                        const blocked = why(iso);
+                        const blocked = leftoversBlocked(nights, iso, row);
                         return (
                           <button class="chipbtn butter" style="flex:1;padding:0;height:44px" aria-pressed={on ? 'true' : 'false'} disabled={!!blocked} title={blocked || ''}
-                            onClick={() => run(() => setLeftoverNights(household.id, row, on ? mine.filter((x) => x !== iso) : [...mine, iso], plan))}>
+                            onClick={() => run(() => setLeftoverNights(household.id, row, on ? mine.filter((x) => x !== iso) : [...mine, iso], nights))}>
                             {on ? '✓ ' : ''}{DAY[fromIso(iso).getDay()]}
                           </button>
                         );

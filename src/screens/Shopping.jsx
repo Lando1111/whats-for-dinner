@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { supabase, friendly } from '../lib/supabase.js';
 import { useRecipes, isoDate } from '../lib/data.js';
-import { fetchItems, fetchSections, cachedItems, run, flush, pendingCount, updateCache, fetchNights, cachedNights } from '../lib/shopping.js';
+import { fetchItems, fetchSections, cachedItems, run, flush, keep, pendingCount, updateCache, fetchNights, cachedNights } from '../lib/shopping.js';
 import { forNight } from '../lib/fresh.js';
 import { SECTION_LABEL, memoryFor } from '../lib/sections.js';
 import { useSectionOrder } from '../lib/prefs.js';
@@ -45,6 +45,7 @@ export function Shopping({ household, say, userId, memberships }) {
   const dragRef = useRef(null);
   const listsRef = useRef();
   const timers = useRef({});
+  const waiting = useRef({}); // id → the change to save when its 5 s Undo runs out
   const [magic, setMagic] = useState(false); // 'abracadabra': the list shuffles and settles back
 
   const load = useCallback(async () => {
@@ -65,8 +66,29 @@ export function Shopping({ household, say, userId, memberships }) {
     const ch = supabase.channel(`shop-${household.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_items', filter: `household_id=eq.${household.id}` }, () => load())
       .subscribe();
-    return () => { removeEventListener('online', on); removeEventListener('offline', off); supabase.removeChannel(ch); Object.values(timers.current).forEach(clearTimeout); };
+    return () => { removeEventListener('online', on); removeEventListener('offline', off); supabase.removeChannel(ch); };
   }, [household.id, load]);
+
+  // Leaving the list (another tab, another app, screen off) ends the Undo time: save those ticks and
+  // removals now, or they'd be lost.
+  const saveNowRef = useRef(() => {});
+  useEffect(() => {
+    const saveNow = saveNowRef.current = () => {
+      const due = Object.values(waiting.current);
+      if (!due.length) return;
+      Object.values(timers.current).forEach(clearTimeout);
+      timers.current = {}; waiting.current = {};
+      const made = due.map((make) => make());
+      const after = (cur) => made.reduce((list, c) => c.change(list), cur);
+      updateCache(after); setItems(after);
+      setPending({}); setLeaving({}); setRemoving({}); setSnack(null);
+      keep(made.map((c) => c.op)).catch(() => {});
+    };
+    const hidden = () => { if (document.visibilityState === 'hidden') saveNow(); };
+    document.addEventListener('visibilitychange', hidden);
+    addEventListener('pagehide', saveNow);
+    return () => { document.removeEventListener('visibilitychange', hidden); removeEventListener('pagehide', saveNow); saveNow(); };
+  }, []);
 
   const local = (fn) => { setItems((cur) => { const next = fn(cur); updateCache(() => next); return next; }); };
 
@@ -88,14 +110,18 @@ export function Shopping({ household, say, userId, memberships }) {
     };
     const last = !done((id) => pending[id]) && done((id) => id === item.id || pending[id]);
     if (last) { setCheer(true); confetti(); buzz([20, 60, 40]); secret('clean_sweep', say, 5600); } else buzz(10);
+    waiting.current[item.id] = () => {
+      const at = new Date().toISOString();
+      return { op: { type: 'update', id: item.id, fields: { archived_at: at } }, change: (cur) => cur.map((x) => (x.id === item.id ? { ...x, archived_at: at } : x)) };
+    };
     timers.current[item.id] = setTimeout(() => {
       const archive = () => {
-        delete timers.current[item.id];
+        const { op, change } = waiting.current[item.id]();
+        delete timers.current[item.id]; delete waiting.current[item.id];
         setPending((p) => { const n = { ...p }; delete n[item.id]; return n; });
         setLeaving((p) => { const n = { ...p }; delete n[item.id]; return n; });
         setSnack((s) => (s?.item.id === item.id ? null : s));
-        const at = new Date().toISOString();
-        act({ type: 'update', id: item.id, fields: { archived_at: at } }, (cur) => cur.map((x) => (x.id === item.id ? { ...x, archived_at: at } : x)));
+        act(op, change);
       };
       if (!motionOn()) return archive();
       setLeaving((p) => ({ ...p, [item.id]: true }));
@@ -110,18 +136,20 @@ export function Shopping({ household, say, userId, memberships }) {
     setRemoving((p) => ({ ...p, [item.id]: true }));
     setSnack({ item, at: Date.now(), removed: true });
     buzz(10);
+    waiting.current[item.id] = () => ({ op: { type: 'delete', id: item.id }, change: (cur) => cur.filter((x) => x.id !== item.id) });
     timers.current[item.id] = setTimeout(() => {
-      delete timers.current[item.id];
+      const { op, change } = waiting.current[item.id]();
+      delete timers.current[item.id]; delete waiting.current[item.id];
       setRemoving((p) => { const n = { ...p }; delete n[item.id]; return n; });
       setSnack((s) => (s?.item.id === item.id ? null : s));
-      act({ type: 'delete', id: item.id }, (cur) => cur.filter((x) => x.id !== item.id));
+      act(op, change);
     }, UNDO_MS);
   }
 
   function undo(item) {
     clearTimeout(timers.current[item.id]);
     setRemoving((p) => { const n = { ...p }; delete n[item.id]; return n; });
-    delete timers.current[item.id];
+    delete timers.current[item.id]; delete waiting.current[item.id];
     setPending((p) => { const n = { ...p }; delete n[item.id]; return n; });
     setLeaving((p) => { const n = { ...p }; delete n[item.id]; return n; });
     setSnack((s) => (s?.item.id === item.id ? null : s));
@@ -278,7 +306,7 @@ export function Shopping({ household, say, userId, memberships }) {
           {offline ? <>Offline{pendingCount() ? ` · ${pendingCount()} to sync` : ''}</> : <><Icon name="check" size={14} stroke={2.6} />Synced</>}
         </span>
       </header>
-      <HouseholdChip memberships={memberships} household={household} onOpen={() => setSwitching(true)} />
+      <HouseholdChip memberships={memberships} household={household} onOpen={() => { saveNowRef.current(); setSwitching(true); }} />
       {switching && <HouseholdSwitch memberships={memberships} current={household.id} userId={userId} onClose={() => setSwitching(false)} say={say} />}
       {offline && <p class="cap" style="margin:0;padding:8px 12px;border-radius:12px;background:var(--duck);color:var(--ink)">No reception. You can keep ticking; changes sync when you're back online.</p>}
 
